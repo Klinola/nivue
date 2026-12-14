@@ -54,14 +54,26 @@ type Identity struct {
 	Serial   string    // camera body serial number
 	Shutter  uint32    // shutter count; 0 when unknown (movies)
 	Captured time.Time // zero when unknown
+	// Modified is set when the file was written later than the capture,
+	// which marks a copy the camera derived from a shot (resize, trim, RAW
+	// processing). Such files share the shot's shutter count and capture
+	// time, so this is what tells them apart.
+	Modified time.Time
 }
+
+// Derived reports whether the file is an in-camera derivative of a shot.
+func (id Identity) Derived() bool { return !id.Modified.IsZero() }
 
 // Key identifies an asset independently of file names, folders, cards and
 // object handles. Photos use body serial and shutter count; movies, which
 // carry no shutter count, use capture time and size.
 func (id Identity) Key(size uint64) string {
 	if id.Shutter != 0 && id.Serial != "" {
-		return fmt.Sprintf("%s-%d-%s", id.Serial, id.Shutter, id.Kind)
+		k := fmt.Sprintf("%s-%d-%s", id.Serial, id.Shutter, id.Kind)
+		if id.Derived() {
+			k += "-e" + id.Modified.UTC().Format("20060102T150405.00")
+		}
+		return k
 	}
 	return fmt.Sprintf("%s-t%d-%d-%s", id.Serial, id.Captured.Unix(), size, id.Kind)
 }
@@ -106,9 +118,12 @@ func jpegExifBase(b []byte) int {
 
 const (
 	tagModel       = 0x0110
+	tagDateTime    = 0x0132
 	tagExifIFD     = 0x8769
 	tagDateTimeOrg = 0x9003
+	tagOffset      = 0x9010
 	tagOffsetOrg   = 0x9011
+	tagSubSec      = 0x9290
 	tagSubSecOrg   = 0x9291
 	tagMakerNote   = 0x927C
 	tagBodySerial  = 0xA431
@@ -137,6 +152,10 @@ func exifFromTIFF(b []byte, base int, id *Identity) {
 	}
 	id.Serial = t.str(exif, tagBodySerial)
 	id.Captured = exifTime(t.str(exif, tagDateTimeOrg), t.str(exif, tagSubSecOrg), t.str(exif, tagOffsetOrg))
+	modified := exifTime(t.str(ifd0, tagDateTime), t.str(exif, tagSubSec), t.str(exif, tagOffset))
+	if !modified.IsZero() && !id.Captured.IsZero() && !modified.Equal(id.Captured) {
+		id.Modified = modified
+	}
 	if mn, ok := exif[tagMakerNote]; ok {
 		nikonMakerNote(t.prefix(mn), id)
 	}

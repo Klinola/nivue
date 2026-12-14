@@ -85,7 +85,11 @@ func (l *Library) Name(id media.Identity) string {
 		"{HH}", t.Format("15"), "{MM}", t.Format("04"), "{SS}", t.Format("05"),
 		"{shutter}", shutter, "{serial}", id.Serial, "{kind}", string(id.Kind),
 	)
-	return path.Clean(r.Replace(l.Pattern)) + "." + string(id.Kind)
+	name := path.Clean(r.Replace(l.Pattern))
+	if id.Derived() {
+		name += "-edit" + id.Modified.In(t.Location()).Format("150405")
+	}
+	return name + "." + string(id.Kind)
 }
 
 // FreeName returns Name, or Name with a -2, -3 ... suffix when that path is

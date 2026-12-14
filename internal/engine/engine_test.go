@@ -249,3 +249,27 @@ func keys(items []Item) []string {
 	}
 	return out
 }
+
+func TestSyncInCameraDerivatives(t *testing.T) {
+	// A shot and two resized copies made in camera: same shutter count and
+	// capture time, different files. All three must be copied.
+	cam := &fakeCam{files: map[uint32]fakeFile{
+		0x29190104: {0x10001, mediatest.JPEG("1000001", 262, shot(17), 5000), shot(17)},
+		0x29190105: {0x10001, mediatest.DerivedJPEG("1000001", 262, shot(17), shot(41), 2000), shot(41)},
+		0x29190106: {0x10001, mediatest.DerivedJPEG("1000001", 262, shot(17), shot(58), 1500), shot(58)},
+	}}
+	e, _, _ := newEngine(t, cam)
+	res := run(t, e)
+	if res.Copied != 3 || res.Skipped[SkipDuplicate] != 0 {
+		t.Fatalf("%+v", res)
+	}
+	for _, p := range []string{
+		"2026/2026-12-14/20261214-100017-0262.JPG",
+		"2026/2026-12-14/20261214-100017-0262-edit100041.JPG",
+		"2026/2026-12-14/20261214-100017-0262-edit100058.JPG",
+	} {
+		if _, err := os.Stat(e.Lib.Abs(p)); err != nil {
+			t.Error(err)
+		}
+	}
+}

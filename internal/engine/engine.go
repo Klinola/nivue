@@ -137,6 +137,10 @@ func (e *Engine) disconnect() {
 	}
 }
 
+// identityVersion prefixes cached fingerprints. Bump it whenever
+// media.Identity or its Key changes, so stale cached identities are re-read.
+const identityVersion = "2:"
+
 // snapshot lists the camera and resolves each file's identity, from the
 // fingerprint cache or by reading its header.
 func (e *Engine) snapshot(ctx context.Context) ([]Item, error) {
@@ -151,7 +155,7 @@ func (e *Engine) snapshot(ctx context.Context) ([]Item, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		fp := en.Fingerprint(serial)
+		fp := identityVersion + en.Fingerprint(serial)
 		seen, ok, err := e.Lib.DB.LookupSeen(fp)
 		if err != nil {
 			return nil, err

@@ -66,17 +66,26 @@ func exifTags(serial string, shutter uint32, t time.Time) []tag {
 	note := makerNote(serial, shutter)
 	return []tag{
 		ascii(0x9003, t.Format("2006:01:02 15:04:05")),
+		ascii(0x9010, t.Format("-07:00")),
 		ascii(0x9011, t.Format("-07:00")),
 		ascii(0xA431, serial),
 		{0x927C, 7, uint32(len(note)), note},
 	}
 }
 
-// JPEG returns a JPEG of roughly size bytes.
+// JPEG returns a JPEG of roughly size bytes, as the camera writes it when
+// shooting: modification time equal to capture time.
 func JPEG(serial string, shutter uint32, t time.Time, size int) []byte {
+	return DerivedJPEG(serial, shutter, t, t, size)
+}
+
+// DerivedJPEG returns a JPEG the camera made from an earlier shot (resize,
+// trim, RAW processing): it keeps the shot's EXIF capture time and shutter
+// count but records when it was written.
+func DerivedJPEG(serial string, shutter uint32, captured, written time.Time, size int) []byte {
 	w := newBuilder()
-	exif := w.ifd(exifTags(serial, shutter, t))
-	w.setFirst(w.ifd([]tag{ascii(0x0110, "NIKON Z f"), long(0x8769, exif)}))
+	exif := w.ifd(exifTags(serial, shutter, captured))
+	w.setFirst(w.ifd([]tag{ascii(0x0110, "NIKON Z f"), ascii(0x0132, written.Format("2006:01:02 15:04:05")), long(0x8769, exif)}))
 	app1 := append([]byte("Exif\x00\x00"), w.b...)
 	b := []byte{0xFF, 0xD8, 0xFF, 0xE1}
 	b = binary.BigEndian.AppendUint16(b, uint16(len(app1)+2))

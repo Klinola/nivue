@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/Klinola/nivue/internal/nikon"
@@ -80,8 +81,16 @@ type nikonWiFi struct {
 	dev  *ptp.DeviceInfo
 }
 
-func (c *nikonWiFi) Model() string  { return c.dev.Model }
-func (c *nikonWiFi) Serial() string { return c.dev.SerialNumber }
+func (c *nikonWiFi) Model() string { return c.dev.Model }
+
+// Serial is the body serial as EXIF writes it; DeviceInfo pads it with
+// leading zeros.
+func (c *nikonWiFi) Serial() string {
+	if s := strings.TrimLeft(c.dev.SerialNumber, "0"); s != "" {
+		return s
+	}
+	return c.dev.SerialNumber
+}
 
 func (c *nikonWiFi) List() ([]Entry, error) {
 	ids, err := c.cl.GetStorageIDs()

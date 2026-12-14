@@ -51,7 +51,7 @@ func Plan(items []Item, st *library.Status, opt Options) (jobs []Item, skipped m
 		switch {
 		case len(opt.Kinds) > 0 && !opt.Kinds[it.ID.Kind]:
 			skipped[SkipKind]++
-		case st.Present[it.Key].Key != "":
+		case st.Present[it.Key].Key != "" && st.Present[it.Key].Size == int64(it.Entry.Size):
 			skipped[SkipPresent]++
 		case st.Missing[it.Key].Key != "" && !opt.RestoreMissing:
 			skipped[SkipDeleted]++
