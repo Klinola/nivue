@@ -418,7 +418,7 @@ func cmdStatus(ctx context.Context, args []string) error {
 			r.Camera, r.Found, r.Copied, r.Failed)
 		switch {
 		case r.Finished.IsZero():
-			line += "  (did not finish)"
+			line += "  (running, or interrupted)"
 		case r.Note != "":
 			line += "  (" + r.Note + ")"
 		}
