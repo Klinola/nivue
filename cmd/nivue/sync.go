@@ -65,6 +65,7 @@ type syncFlags struct {
 	kinds   string
 	restore bool
 	limit   int
+	dryRun  bool
 }
 
 func (f *syncFlags) register(fs *flag.FlagSet) {
@@ -74,6 +75,7 @@ func (f *syncFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.kinds, "kinds", "", "comma-separated kinds to copy, e.g. NEF,JPG (default all)")
 	fs.BoolVar(&f.restore, "restore-missing", false, "copy again files deleted from the library")
 	fs.IntVar(&f.limit, "limit", 0, "copy at most this many files per run (newest first)")
+	fs.BoolVar(&f.dryRun, "dry-run", false, "show what would be copied without copying")
 }
 
 // setup opens the library and builds an engine from config and flags.
@@ -95,7 +97,7 @@ func (f *syncFlags) setup(rep engine.Reporter) (*engine.Engine, *dialer, config,
 	if f.kinds != "" {
 		kinds = strings.Split(f.kinds, ",")
 	}
-	opt := engine.Options{RestoreMissing: f.restore || cfg.Missing == "restore", Limit: f.limit}
+	opt := engine.Options{RestoreMissing: f.restore || cfg.Missing == "restore", Limit: f.limit, DryRun: f.dryRun}
 	for _, k := range kinds {
 		if opt.Kinds == nil {
 			opt.Kinds = map[media.Kind]bool{}
@@ -414,7 +416,10 @@ func cmdStatus(ctx context.Context, args []string) error {
 	for _, r := range runs {
 		line := fmt.Sprintf("  %s  %s  found %d, copied %d, failed %d", r.Started.Format("2006-01-02 15:04"),
 			r.Camera, r.Found, r.Copied, r.Failed)
-		if r.Note != "" {
+		switch {
+		case r.Finished.IsZero():
+			line += "  (did not finish)"
+		case r.Note != "":
 			line += "  (" + r.Note + ")"
 		}
 		fmt.Println(line)

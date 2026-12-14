@@ -91,6 +91,9 @@ func (e *Engine) Run(ctx context.Context) (res Result, err error) {
 	jobs, skipped := Plan(items, st, e.Opt)
 	res.Skipped = skipped
 	e.Report.Planned(jobs, skipped)
+	if e.Opt.DryRun {
+		return res, nil
+	}
 
 	for i, it := range jobs {
 		if ctx.Err() != nil {

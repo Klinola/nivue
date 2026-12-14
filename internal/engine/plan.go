@@ -29,6 +29,8 @@ type Options struct {
 	Chunk uint64
 	// Limit caps the number of files copied in one run. 0 means no limit.
 	Limit int
+	// DryRun stops after planning.
+	DryRun bool
 }
 
 // DefaultChunk balances throughput against the cost of a retried request.
