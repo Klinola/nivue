@@ -36,6 +36,7 @@ Usage:
   nivue watch               sync whenever the camera is on the network
   nivue status              show what the library holds and recent runs
   nivue verify              re-hash every file in the library
+  nivue backup              copy the library to the backup location and verify it
 
   nivue discover            list cameras advertising PTP/IP on the LAN
   nivue pair                pair this computer with a camera on its pairing screen
@@ -65,6 +66,7 @@ func main() {
 		"watch":    cmdWatch,
 		"status":   cmdStatus,
 		"verify":   cmdVerify,
+		"backup":   cmdBackup,
 		"discover": cmdDiscover,
 		"pair":     cmdPair,
 		"probe":    cmdProbe,

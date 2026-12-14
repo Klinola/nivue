@@ -34,6 +34,9 @@ type Config struct {
 	// Manual makes the app copy only files picked in the card browser
 	// instead of everything new. The command line ignores it.
 	Manual bool `toml:"manual,omitempty"`
+	// Backup is a second location that mirrors the library, verified file
+	// by file. Empty means none.
+	Backup string `toml:"backup,omitempty"`
 }
 
 // RestoreMissing reports whether files deleted from the library are copied

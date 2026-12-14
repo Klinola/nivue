@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/Klinola/nivue/internal/backup"
 	"github.com/Klinola/nivue/internal/camera"
 	"github.com/Klinola/nivue/internal/config"
 	"github.com/Klinola/nivue/internal/connect"
@@ -406,4 +407,53 @@ func hashFile(path string) (string, int64, error) {
 		return "", 0, err
 	}
 	return hw.sum(), hw.n, nil
+}
+
+func cmdBackup(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("backup", flag.ExitOnError)
+	cfgPath := fs.String("config", "", "config file")
+	libFlag := fs.String("library", "", "library directory")
+	to := fs.String("to", "", "backup location (default: backup in the config)")
+	fs.Parse(args)
+	cfg, path, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	if *libFlag != "" {
+		cfg.Library = *libFlag
+	}
+	if *to != "" {
+		cfg.Backup = *to
+	}
+	if cfg.Library == "" || cfg.Backup == "" {
+		return fmt.Errorf("set library and backup in %s, or pass -library and -to", path)
+	}
+	lib, err := library.Open(cfg.Library, cfg.Name)
+	if err != nil {
+		return err
+	}
+	defer lib.Close()
+	if _, err := lib.Reconcile(); err != nil {
+		return err
+	}
+	tty := term.IsTerminal(int(os.Stdout.Fd()))
+	res, err := backup.Run(ctx, lib, cfg.Backup, func(p backup.Progress) {
+		if tty && p.Current != "" {
+			fmt.Printf("\r\033[K[%d/%d] %s", p.Done+1, p.Total, p.Current)
+		}
+	})
+	if tty {
+		fmt.Print("\r\033[K")
+	}
+	for _, f := range res.Failed {
+		fmt.Printf("FAILED %s: %v\n", f.Path, f.Err)
+	}
+	fmt.Printf("%d copied, %d failed, %d of the library now backed up in %s\n", res.Copied, len(res.Failed), len(res.Backed), cfg.Backup)
+	if err != nil {
+		return err
+	}
+	if len(res.Failed) > 0 {
+		return errors.New("some files were not backed up")
+	}
+	return nil
 }

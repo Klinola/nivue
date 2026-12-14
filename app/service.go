@@ -28,7 +28,25 @@ type Status struct {
 	Sync    SyncView    `json:"sync"`
 	Card    CardView    `json:"card"`
 	Library LibraryView `json:"library"`
+	Backup  BackupView  `json:"backup"`
 	Runs    []RunView   `json:"runs"`
+}
+
+// BackupView is the state of the second copy.
+type BackupView struct {
+	Target string `json:"target"` // empty when no backup is set up
+	// State is off, waiting (not run yet), copying, ok, unavailable or problem.
+	State     string     `json:"state"`
+	Message   string     `json:"message"`
+	Backed    int        `json:"backed"` // library files with a verified copy
+	Total     int        `json:"total"`  // library files
+	ToCopy    int        `json:"toCopy"` // in the current pass
+	Done      int        `json:"done"`
+	Bytes     int64      `json:"bytes"`
+	BytesDone int64      `json:"bytesDone"`
+	Current   string     `json:"current"`
+	Failed    []FileView `json:"failed"`
+	Last      string     `json:"last"` // when a pass last finished
 }
 
 type CameraView struct {
@@ -76,9 +94,11 @@ type FileView struct {
 
 // CardView answers "can I format this card?".
 type CardView struct {
-	OnCard   int `json:"onCard"`
-	Handled  int `json:"handled"`  // in the library, or deliberately deleted from it
-	Excluded int `json:"excluded"` // kinds the settings do not copy
+	OnCard   int  `json:"onCard"`
+	Handled  int  `json:"handled"`  // in the library, or deliberately deleted from it
+	Excluded int  `json:"excluded"` // kinds the settings do not copy
+	Backed   int  `json:"backed"`   // card files whose library copy is also backed up
+	Safe     bool `json:"safe"`     // every file is in two verified places, or deleted on purpose
 }
 
 type LibraryView struct {
@@ -119,6 +139,7 @@ type Settings struct {
 	RestoreMissing bool            `json:"restoreMissing"`
 	IntervalSec    int             `json:"intervalSec"`
 	AutoCopy       bool            `json:"autoCopy"`
+	Backup         string          `json:"backup"`
 	StartAtLogin   bool            `json:"startAtLogin"`
 }
 
@@ -150,6 +171,10 @@ func newService() (*Service, error) {
 	s.status.Camera.Battery = -1
 	s.status.Library.Path = cfg.Library
 	s.status.Sync.State = "waiting"
+	s.status.Backup = BackupView{Target: cfg.Backup, State: "off"}
+	if cfg.Backup != "" {
+		s.status.Backup.State = "waiting"
+	}
 	if cfg.Library == "" {
 		s.status.Sync.State = "setup"
 		s.status.Sync.Message = "Choose a library folder in Settings."
@@ -188,7 +213,7 @@ func (s *Service) Settings() Settings {
 	s.mu.Unlock()
 	st := Settings{
 		Library: cfg.Library, Pattern: cfg.Name, RestoreMissing: cfg.RestoreMissing(),
-		IntervalSec: int(interval(cfg) / time.Second), Kinds: map[string]bool{}, AutoCopy: !cfg.Manual,
+		IntervalSec: int(interval(cfg) / time.Second), Kinds: map[string]bool{}, AutoCopy: !cfg.Manual, Backup: cfg.Backup,
 	}
 	if st.Pattern == "" {
 		st.Pattern = library.DefaultPattern
@@ -245,6 +270,15 @@ func (s *Service) SaveSettings(in Settings) error {
 		cfg.Missing = "restore"
 	}
 	cfg.Manual = !in.AutoCopy
+	cfg.Backup = strings.TrimSpace(in.Backup)
+	if cfg.Backup != "" && !filepath.IsAbs(cfg.Backup) {
+		return errors.New("the backup location must be a full path")
+	}
+	if cfg.Backup != "" {
+		if rel, err := filepath.Rel(cfg.Library, cfg.Backup); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			return errors.New("the backup location cannot be inside the library")
+		}
+	}
 	cfg.Watch = config.Duration{Duration: time.Duration(max(in.IntervalSec, 15)) * time.Second}
 	if err := cfg.Save(s.cfgPath); err != nil {
 		return err
@@ -269,12 +303,12 @@ func (s *Service) SaveSettings(in Settings) error {
 }
 
 // ChooseFolder asks the user for a folder. An empty result means cancelled.
-func (s *Service) ChooseFolder() (string, error) {
+func (s *Service) ChooseFolder(title string) (string, error) {
 	if s.app == nil {
 		return "", errors.New("no window")
 	}
 	return s.app.Dialog.OpenFile().
-		SetTitle("Choose the library folder").
+		SetTitle(title).
 		CanChooseDirectories(true).
 		CanChooseFiles(false).
 		PromptForSingleSelection()

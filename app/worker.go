@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Klinola/nivue/internal/backup"
 	"github.com/Klinola/nivue/internal/camera"
 	"github.com/Klinola/nivue/internal/config"
 	"github.com/Klinola/nivue/internal/connect"
@@ -29,6 +30,7 @@ type worker struct {
 	byKey     map[string]engine.Decision
 	readAt    time.Time
 	picked    map[string]bool // files the user asked to import
+	backed    map[string]bool // asset keys with a verified backup copy
 }
 
 func newWorker(s *Service) *worker {
@@ -160,6 +162,13 @@ func (w *worker) runOnce(ctx context.Context) {
 		}
 		w.mu.Unlock()
 	}
+
+	if cfg.Backup != "" && !w.isPaused() && ctx.Err() == nil {
+		w.runBackup(runCtx, lib, cfg.Backup)
+	} else if cfg.Backup == "" {
+		w.s.update(true, func(st *Status) { st.Backup = BackupView{State: "off"} })
+	}
+	w.updateCardSafety(cfg.Backup != "")
 
 	libView, runs = libraryView(lib)
 	paused := w.isPaused()
@@ -360,4 +369,69 @@ func (w *worker) markCopied(key, path string) {
 	delete(w.picked, key)
 	w.mu.Unlock()
 	w.s.notifyCard()
+}
+
+// runBackup brings the second copy up to date and reports progress.
+func (w *worker) runBackup(ctx context.Context, lib *library.Library, target string) {
+	w.s.update(true, func(st *Status) {
+		st.Backup.Target, st.Backup.Message, st.Backup.Failed = target, "", nil
+	})
+	res, err := backup.Run(ctx, lib, target, func(p backup.Progress) {
+		w.s.update(p.Current == "", func(st *Status) {
+			st.Backup.State = "copying"
+			st.Backup.ToCopy, st.Backup.Done = p.Total, p.Done
+			st.Backup.Bytes, st.Backup.BytesDone = p.Bytes, p.BytesDone
+			st.Backup.Current = p.Current
+		})
+	})
+	assets, _ := lib.DB.Assets()
+	w.mu.Lock()
+	w.backed = res.Backed
+	w.mu.Unlock()
+	w.s.update(true, func(st *Status) {
+		b := &st.Backup
+		b.Current = ""
+		b.Backed, b.Total = len(res.Backed), len(assets)
+		b.Failed = nil
+		for _, f := range res.Failed {
+			b.Failed = append(b.Failed, FileView{Name: f.Path, Error: f.Err.Error()})
+		}
+		switch {
+		case errors.Is(err, backup.ErrUnavailable):
+			b.State, b.Message = "unavailable", "The backup location is not reachable. Plug in the drive or wake the NAS; copying resumes on its own."
+		case errors.Is(err, context.Canceled):
+			b.State = "waiting"
+		case err != nil:
+			b.State, b.Message = "problem", err.Error()
+		case len(res.Failed) > 0:
+			b.State, b.Message = "problem", "Some files could not be backed up."
+		default:
+			b.State, b.Last = "ok", time.Now().Format(time.RFC3339)
+		}
+	})
+}
+
+// updateCardSafety decides whether the card can be formatted: every file on
+// it must be in the library and in the backup, or deliberately deleted.
+func (w *worker) updateCardSafety(backupOn bool) {
+	w.mu.Lock()
+	backed := 0
+	safe := backupOn && len(w.decisions) > 0
+	for _, d := range w.decisions {
+		switch d.Action {
+		case engine.SkipPresent, engine.SkipDuplicate:
+			if w.backed[d.Key] {
+				backed++
+			} else {
+				safe = false
+			}
+		case engine.SkipDeleted:
+		default:
+			safe = false
+		}
+	}
+	w.mu.Unlock()
+	w.s.update(true, func(st *Status) {
+		st.Card.Backed, st.Card.Safe = backed, safe
+	})
 }

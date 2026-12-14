@@ -33,6 +33,14 @@ CREATE TABLE IF NOT EXISTS seen (
 	captured    INTEGER NOT NULL,
 	last_seen   INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS copies (
+	key       TEXT NOT NULL,   -- asset key
+	target    TEXT NOT NULL,   -- backup root, as configured
+	path      TEXT NOT NULL,   -- relative to the target
+	sha256    TEXT NOT NULL,
+	verified  INTEGER NOT NULL, -- unix nanoseconds of the last successful check
+	PRIMARY KEY (key, target)
+);
 CREATE TABLE IF NOT EXISTS runs (
 	id       INTEGER PRIMARY KEY,
 	started  INTEGER NOT NULL,
@@ -202,4 +210,46 @@ func (d *DB) LastRuns(n int) ([]Run, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// Copy records a verified copy of an asset in a backup location.
+type Copy struct {
+	Key      string
+	Target   string
+	Path     string
+	SHA256   string
+	Verified time.Time
+}
+
+// PutCopy records or refreshes a verified copy.
+func (d *DB) PutCopy(c Copy) error {
+	_, err := d.db.Exec(`INSERT OR REPLACE INTO copies (key, target, path, sha256, verified) VALUES (?, ?, ?, ?, ?)`,
+		c.Key, c.Target, c.Path, c.SHA256, unixNano(c.Verified))
+	return err
+}
+
+// Copies returns the verified copies in one backup location, by asset key.
+func (d *DB) Copies(target string) (map[string]Copy, error) {
+	rows, err := d.db.Query(`SELECT key, path, sha256, verified FROM copies WHERE target = ?`, target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Copy{}
+	for rows.Next() {
+		c := Copy{Target: target}
+		var v int64
+		if err := rows.Scan(&c.Key, &c.Path, &c.SHA256, &v); err != nil {
+			return nil, err
+		}
+		c.Verified = fromNano(v)
+		out[c.Key] = c
+	}
+	return out, rows.Err()
+}
+
+// DropCopy forgets a copy that is no longer there.
+func (d *DB) DropCopy(key, target string) error {
+	_, err := d.db.Exec(`DELETE FROM copies WHERE key = ? AND target = ?`, key, target)
+	return err
 }

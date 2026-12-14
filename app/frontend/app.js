@@ -97,6 +97,7 @@ function lcd() {
     <span><span class="lbl">SD2</span><span class="seg">${c.online ? free(1) : '----'}</span></span>
     <span style="margin-left:auto"><span class="lbl">SYNC</span><span class="seg ${s.state === 'paused' ? 'blink' : ''}">${count}</span></span>
     <span><span class="lbl">RATE</span><span class="seg">${rate}</span></span>
+    <span><span class="lbl">BKUP</span><span class="seg">${({ off: 'OFF', waiting: '--', copying: 'COPY', ok: 'OK', unavailable: 'N/A', problem: 'ERR' })[ST.backup.state] || '--'}</span></span>
   </div>`;
 }
 
@@ -189,12 +190,16 @@ ${s.state === 'error' ? `<div class="notice">${esc(s.message)}</div>` : ''}
     <a href="#tasks" style="font-size:13px">View tasks →</a>
   </article>
   <article class="card">
-    <div><div class="label">Card safety</div><div class="big">${card.onCard === 0 ? 'Nothing read yet' : handledAll ? 'Copied, but keep it' : 'Not safe to format'}</div></div>
+    <div><div class="label">Card safety</div><div class="big">${card.onCard === 0 ? 'Nothing read yet' : card.safe ? 'Safe to format' : 'Not safe to format'}</div></div>
     ${card.onCard ? `<ul class="checks">
-      <li>${handledAll ? I.ok : I.warn}<span>In the library: <b>${card.handled} of ${card.onCard}</b>${card.handled < card.onCard ? `, ${card.onCard - card.handled} still to copy` : ''}</span></li>
+      <li>${handledAll ? I.ok : I.warn}<span>In the library: <b>${card.handled} of ${card.onCard}</b>${card.handled < card.onCard ? `, ${card.onCard - card.handled} not copied yet` : ''}</span></li>
       ${card.excluded ? `<li>${I.warn}<span><b>${card.excluded}</b> files are of a kind you chose not to copy</span></li>` : ''}
-      <li>${I.warn}<span>Second copy: <b>not available yet</b>. Until then nivue never says a card is safe to format.</span></li>
+      ${ST.backup.state === 'off'
+        ? `<li>${I.warn}<span>Second copy: <b>not set up</b>. Without one nivue never says a card is safe to format.</span></li>`
+        : `<li>${card.backed >= card.handled && card.handled > 0 ? I.ok : I.warn}<span>Backed up: <b>${card.backed} of ${card.handled}</b>${ST.backup.state === 'unavailable' ? ' · backup drive not connected' : ST.backup.state === 'copying' ? ' · copying now' : ''}</span></li>`}
+      ${card.safe ? `<li>${I.ok}<span>Every file is in two verified places. Format the card in the camera when you are ready.</span></li>` : ''}
     </ul>` : '<p class="muted" style="margin:0;font-size:13px">The check runs the next time the camera is connected.</p>'}
+    ${ST.backup.state === 'off' ? '<a href="#settings" style="font-size:13px">Set up a backup →</a>' : ''}
   </article>
 </section>
 <section class="row">
@@ -243,12 +248,28 @@ v.tasks = () => {
       <p style="margin:0;color:var(--warn-fg);font-size:13px">Copied parts are kept; the next check continues where it stopped.</p>
       <div><button class="btn primary" data-act="syncnow">Retry now</button></div>
     </div>` : ''}
+    ${backupCard()}
     <div class="card" style="gap:0"><h2 style="margin-bottom:8px">History</h2>
       ${(ST.runs || []).length ? ST.runs.map((r) => `<div class="kv" style="padding:8px 0;border-top:1px solid var(--line)"><span style="color:var(--text)">${when(r.started)}</span><span class="muted" style="font-family:inherit;font-size:13px">${!r.finished ? 'Interrupted' : r.copied ? r.copied + ' copied' + (r.failed ? ', ' + r.failed + ' failed' : '') : r.found ? 'Nothing new' : esc(r.note || 'No camera')}</span></div>`).join('') : '<div class="empty">No runs yet.</div>'}
     </div>
   </div>
 </section>`;
 };
+
+function backupCard() {
+  const b = ST.backup;
+  if (b.state === 'off') return `<div class="card"><h2>Second copy</h2><p class="muted" style="margin:0;font-size:13px">No backup location yet.</p><a href="#settings" style="font-size:13px">Set one up →</a></div>`;
+  const label = { waiting: 'Waiting', copying: 'Copying', ok: 'Up to date', unavailable: 'Not reachable', problem: 'Needs attention' }[b.state] || b.state;
+  return `<div class="card" ${b.state === 'problem' || b.state === 'unavailable' ? 'style="background:var(--warn-bg);border-color:var(--warn-line)"' : ''}>
+    <div class="kv" style="font-size:14px"><h2>Second copy</h2><span class="pill ${b.state === 'ok' ? 'ok' : b.state === 'copying' ? 'busy' : ''}">${label}</span></div>
+    <div class="muted mono">${esc(b.target)}</div>
+    <div class="kv"><span>Backed up</span><span>${b.backed} / ${b.total}</span></div>
+    ${b.state === 'copying' ? `${bar(pct(b.bytesDone, b.bytes), 'acc')}<div class="faint">${b.done + 1} of ${b.toCopy} · <span class="mono">${esc(b.current)}</span></div>` : ''}
+    ${b.message ? `<div style="font-size:13px;color:var(--warn-fg)">${esc(b.message)}</div>` : ''}
+    ${(b.failed || []).slice(0, 5).map((f) => `<div><div class="mono">${esc(f.name)}</div><div class="err">${esc(f.error)}</div></div>`).join('')}
+    ${b.last ? `<div class="faint">Last checked ${esc(when(b.last))}</div>` : ''}
+  </div>`;
+}
 
 v.camera = () => {
   const c = ST.camera;
@@ -350,6 +371,10 @@ v.settings = () => {
   <div class="row" style="gap:10px;align-items:center"><input class="field mono" id="f-lib" style="flex:1 1 320px" value="${esc(SET.library)}" aria-label="Library folder" placeholder="Choose a folder"><button class="btn" data-act="choose">Choose…</button></div>
   <p class="muted" style="margin:0;font-size:13px">Files already in the folder are recognised and not copied again. nivue keeps its state in a .nivue folder inside, so the library can be moved or renamed.</p>
 </section>
+<section class="card"><h2>Second copy</h2>
+  <div class="row" style="gap:10px;align-items:center"><input class="field mono" id="f-backup" style="flex:1 1 320px" value="${esc(SET.backup)}" aria-label="Backup location" placeholder="Off"><button class="btn" data-act="choosebackup">Choose…</button><button class="btn" data-act="clearbackup" ${SET.backup ? '' : 'disabled'}>Turn off</button></div>
+  <p class="muted" style="margin:0;font-size:13px">An external drive or a network share. Every file is copied with the same folders and names, then read back and checked. Only when both copies match does nivue call a card safe to format.</p>
+</section>
 <section class="card"><h2>Folders and file names</h2>
   <div class="row" style="gap:8px" role="radiogroup" aria-label="Preset">${PRESETS.map(([l], i) => `<button class="chip ${i === preset ? 'on' : ''}" role="radio" aria-checked="${i === preset}" data-act="preset" data-id="${i}">${l}</button>`).join('')}</div>
   <label class="muted" style="font-size:13px;display:flex;flex-direction:column;gap:6px">Pattern (folders separated by /, extension added automatically)
@@ -424,6 +449,7 @@ async function refreshPreview() {
 function readForm() {
   const q = (s) => document.querySelector(s);
   SET.library = q('#f-lib').value.trim();
+  SET.backup = q('#f-backup').value.trim();
   SET.pattern = q('#f-pattern').value.trim();
   document.querySelectorAll('[data-kind]').forEach((el) => { SET.kinds[el.dataset.kind] = el.checked; });
   SET.restoreMissing = q('input[name=missing]:checked').value === 'restore';
@@ -477,10 +503,17 @@ document.addEventListener('click', async (e) => {
     }
     case 'choose': {
       readForm();
-      const dir = await call('ChooseFolder').catch(() => '');
+      const dir = await call('ChooseFolder', 'Choose the library folder').catch(() => '');
       if (dir) { SET.library = dir; rerenderSettings(); }
       break;
     }
+    case 'choosebackup': {
+      readForm();
+      const dir = await call('ChooseFolder', 'Choose the backup location').catch(() => '');
+      if (dir) { SET.backup = dir; rerenderSettings(); }
+      break;
+    }
+    case 'clearbackup': readForm(); SET.backup = ''; rerenderSettings(); break;
     case 'preset':
       readForm();
       SET.pattern = PRESETS[+b.dataset.id][1];
