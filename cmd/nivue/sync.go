@@ -187,6 +187,8 @@ func (r *cliReport) CameraStatus(st camera.Status) {
 	fmt.Fprintf(r.w, "battery %d%%\n", st.Battery)
 }
 
+func (r *cliReport) Card([]engine.Decision) {}
+
 func (r *cliReport) Listed(n int) {
 	if !r.watch {
 		fmt.Fprintf(r.w, "%d files on the camera\n", n)

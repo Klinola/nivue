@@ -26,6 +26,8 @@ type Reporter interface {
 	Connected(model, serial string)
 	CameraStatus(camera.Status)
 	Listed(files int)
+	// Card reports what the run decided for every file on the camera.
+	Card(decisions []Decision)
 	Planned(jobs []Item, skipped map[string]int)
 	FileStarted(it Item, index, total int)
 	FileProgress(it Item, done uint64)
@@ -89,8 +91,9 @@ func (e *Engine) Run(ctx context.Context) (res Result, err error) {
 		return res, err
 	}
 	res.Found = len(items)
-	jobs, skipped := Plan(items, st, e.Opt)
+	jobs, skipped, all := plan(items, st, e.Opt)
 	res.Skipped = skipped
+	e.Report.Card(all)
 	e.Report.Planned(jobs, skipped)
 	if e.Opt.DryRun {
 		return res, nil

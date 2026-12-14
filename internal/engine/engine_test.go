@@ -79,6 +79,7 @@ type nopReport struct{ retries int }
 
 func (*nopReport) Connected(string, string)             {}
 func (*nopReport) CameraStatus(camera.Status)           {}
+func (*nopReport) Card([]Decision)                      {}
 func (*nopReport) Listed(int)                           {}
 func (*nopReport) Planned([]Item, map[string]int)       {}
 func (*nopReport) FileStarted(Item, int, int)           {}
@@ -275,5 +276,25 @@ func TestSyncInCameraDerivatives(t *testing.T) {
 		if _, err := os.Stat(e.Lib.Abs(p)); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func TestDecideOnlyPicked(t *testing.T) {
+	st := &library.Status{
+		Present: map[string]state.Asset{"in": {Key: "in", Size: 10, Path: "a/in.NEF"}},
+		Missing: map[string]state.Asset{"gone": {Key: "gone"}},
+	}
+	mk := func(key string, kind media.Kind) Item {
+		return Item{Key: key, ID: media.Identity{Kind: kind}, Entry: camera.Entry{Size: 10}}
+	}
+	items := []Item{mk("in", media.NEF), mk("gone", media.JPG), mk("mov", media.MOV), mk("other", media.NEF)}
+	opt := Options{Kinds: map[media.Kind]bool{media.NEF: true}, Only: map[string]bool{"gone": true, "mov": true, "in": true}}
+	got := map[string]string{}
+	for _, d := range Decide(items, st, opt) {
+		got[d.Key] = d.Action
+	}
+	want := map[string]string{"in": SkipPresent, "gone": Copy, "mov": Copy, "other": SkipNotPicked}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
