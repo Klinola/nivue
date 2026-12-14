@@ -164,6 +164,7 @@ type Service struct {
 	cardPending bool
 
 	worker *worker
+	pair   pairing
 }
 
 func newService() (*Service, error) {

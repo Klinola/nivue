@@ -153,3 +153,8 @@ input.field:focus,select.field:focus,.btn:focus-visible,.chip:focus-visible,.nav
 .tile .movie{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;letter-spacing:.3em;color:var(--faint)}
 .tile[aria-disabled=true]{cursor:default}
 .btn:disabled{opacity:.45;cursor:default}
+.modal-back{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:10}
+.modal{width:min(440px,calc(100vw - 40px));background:var(--card);border:1px solid var(--line2);border-radius:3px;box-shadow:0 20px 60px rgba(0,0,0,.6);padding:22px 24px;display:flex;flex-direction:column;gap:14px}
+.modal h2{font-size:14px}
+.modal .code{font-family:"IBM Plex Mono",monospace;font-size:34px;letter-spacing:.3em;text-align:center;padding:10px 0;color:#141810;background:#A9AE98;border:2px solid #050505;border-radius:3px;box-shadow:inset 0 2px 6px rgba(0,0,0,.45)}
+.modal .actions{display:flex;justify-content:flex-end;gap:10px}

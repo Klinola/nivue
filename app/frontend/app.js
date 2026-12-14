@@ -12,6 +12,7 @@ let FILTER = 'new';
 const SEL = new Set();  // selected shot ids
 let importMsg = '';
 let SET_AUTO = true;    // background sync copies everything new
+let PAIR = null;        // pairing dialog state, null when closed
 
 const PAGES = [
   ['overview', 'Overview'], ['import', 'Import'], ['tasks', 'Activity'],
@@ -175,7 +176,7 @@ v.overview = () => {
   <button class="btn primary" data-act="${s.state === 'paused' ? 'resume' : 'pause'}">${s.state === 'paused' ? 'Resume' : 'Pause'}</button>
 </div></div>
 ${s.state === 'setup' ? `<div class="notice">Choose a folder for your photo library. <a href="#settings">Open settings</a></div>` : ''}
-${s.state === 'pairing' ? `<div class="notice">${esc(s.message)}</div>` : ''}
+${s.state === 'pairing' && !PAIR ? `<div class="notice row" style="align-items:center;justify-content:space-between"><span>Pairing required</span><button class="btn primary" data-act="pair">Pair Nikon</button></div>` : ''}
 ${s.state === 'error' ? `<div class="notice"><b>Sync failed</b><br>${esc(s.message)}</div>` : ''}
 <section class="cards">
   <article class="card">
@@ -309,6 +310,11 @@ ${c.model ? '' : '<div class="notice">No Nikon connected yet.</div>'}
     ${drift !== null && Math.abs(drift) > 30 ? `<div class="muted" style="font-size:13px">The camera clock differs from your computer by approximately ${Math.abs(drift)} s. Capture timestamps may differ accordingly.</div>` : ''}
     <div class="row" style="gap:10px"><button class="btn" data-act="syncnow" ${c.online ? '' : 'disabled'}>Refresh</button><button class="btn" disabled title="Not yet available.">Set camera clock</button></div>
   </div>
+  <div class="card" style="flex:1 1 360px">
+    <h2>Pairing</h2>
+    <p class="muted" style="margin:0;font-size:13px">Pair once for each “Connect to computer” profile on your Nikon.</p>
+    <div><button class="btn" data-act="pair">Pair Nikon</button></div>
+  </div>
 </section>`;
 };
 
@@ -425,6 +431,65 @@ v.settings = () => {
 </section>`;
 };
 
+// ---------- pairing ----------
+
+function renderModal() {
+  const m = document.getElementById('modal');
+  if (!PAIR) { m.innerHTML = ''; return; }
+  const p = PAIR;
+  let body = '', actions = '';
+  switch (p.step) {
+    case 'intro':
+      body = `<p class="muted" style="margin:0">Connect your Nikon to nivue.</p><p style="margin:0;font-size:13px">On your Nikon, start pairing from Connect to computer.</p>`;
+      actions = `<button class="btn" data-act="paircancel">Cancel</button><button class="btn primary" data-act="pairstart">Pair Nikon</button>`;
+      break;
+    case 'searching':
+      body = `<p style="margin:0">Looking for Nikon</p><p class="faint" style="margin:0">Pairing…</p>`;
+      actions = `<button class="btn" data-act="paircancel">Cancel</button>`;
+      break;
+    case 'notfound':
+      body = `<p style="margin:0">No Nikon found</p><p class="muted" style="margin:0;font-size:13px">On your Nikon, start pairing from Connect to computer.</p>`;
+      actions = `<button class="btn" data-act="paircancel">Cancel</button><button class="btn primary" data-act="pairstart">Try again</button>`;
+      break;
+    case 'code':
+      body = `<p style="margin:0">Nikon detected · ${esc(p.model || 'Nikon')}</p><p class="muted" style="margin:0;font-size:13px">Check that your Nikon shows this code.</p><div class="code" aria-label="Code ${esc(p.code)}">${esc(p.code)}</div>`;
+      actions = `<button class="btn" data-act="paircancel">Cancel</button><button class="btn primary" data-act="pairconfirm">Pair Nikon</button>`;
+      break;
+    case 'pairing':
+      body = `<p style="margin:0">Pairing…</p>`;
+      break;
+    case 'paired':
+      body = `<p style="margin:0">Nikon paired</p>`;
+      actions = `<button class="btn primary" data-act="pairclose">OK</button>`;
+      break;
+    default:
+      body = `<p style="margin:0">Pairing failed</p>${p.error ? `<p class="err" style="margin:0">${esc(p.error)}</p>` : ''}`;
+      actions = `<button class="btn" data-act="paircancel">Cancel</button><button class="btn primary" data-act="pairstart">Try again</button>`;
+  }
+  m.innerHTML = `<div class="modal-back"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="pair-title">
+    <h2 id="pair-title">Pair your Nikon</h2>${body}<div class="actions">${actions}</div></div></div>`;
+  m.querySelector('.btn.primary, .btn')?.focus();
+}
+
+async function pairAct(act) {
+  switch (act) {
+    case 'pair': PAIR = { step: 'intro' }; break;
+    case 'pairstart':
+      PAIR = { step: 'searching' }; renderModal();
+      PAIR = await call('PairStart').catch((e) => ({ step: 'failed', error: e.message || String(e) }));
+      break;
+    case 'pairconfirm':
+      PAIR = { ...PAIR, step: 'pairing' }; renderModal();
+      PAIR = await call('PairConfirm').catch((e) => ({ step: 'failed', error: e.message || String(e) }));
+      if (PAIR.step === 'paired') call('SyncNow');
+      break;
+    case 'paircancel': await call('PairCancel').catch(() => {}); PAIR = null; break;
+    case 'pairclose': PAIR = null; break;
+  }
+  renderModal();
+  rerender();
+}
+
 // ---------- rendering ----------
 
 function page() {
@@ -491,6 +556,7 @@ const rerenderSettings = rerender;
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
+  if (b.dataset.act.startsWith('pair')) { pairAct(b.dataset.act); return; }
   switch (b.dataset.act) {
     case 'pause': await call('Pause'); break;
     case 'resume': await call('Resume'); break;
@@ -556,6 +622,10 @@ document.addEventListener('click', async (e) => {
       rerenderSettings();
       break;
   }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && PAIR && PAIR.step !== 'pairing' && PAIR.step !== 'searching') pairAct('paircancel');
 });
 
 let previewTimer;

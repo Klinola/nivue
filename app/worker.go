@@ -23,6 +23,7 @@ type worker struct {
 
 	mu        sync.Mutex
 	paused    bool
+	held      bool // pairing in progress; not the user's pause
 	cancelRun context.CancelFunc
 	shared    *connect.Shared
 	sharedFor string // host the session was made for
@@ -69,7 +70,29 @@ func (w *worker) resume() {
 func (w *worker) isPaused() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.paused
+	return w.paused || w.held
+}
+
+// hold stops background sync and closes the camera session until release,
+// leaving the user's pause setting alone.
+func (w *worker) hold() {
+	w.mu.Lock()
+	w.held = true
+	if w.cancelRun != nil {
+		w.cancelRun()
+	}
+	sh := w.shared
+	w.mu.Unlock()
+	if sh != nil {
+		sh.Close()
+	}
+}
+
+func (w *worker) release() {
+	w.mu.Lock()
+	w.held = false
+	w.mu.Unlock()
+	w.kick()
 }
 
 func (w *worker) loop(ctx context.Context) {
@@ -172,11 +195,15 @@ func (w *worker) runOnce(ctx context.Context) {
 	w.updateCardSafety(cfg.Backup != "")
 
 	libView, runs = libraryView(lib)
-	paused := w.isPaused()
+	w.mu.Lock()
+	paused, held := w.paused, w.held
+	w.mu.Unlock()
 	w.s.update(true, func(st *Status) {
 		st.Library, st.Runs = libView, runs
 		st.Sync.Current, st.Sync.Rate = nil, 0
 		switch {
+		case held:
+			st.Sync.State, st.Sync.Message = "pairing", "Pairing…"
 		case paused:
 			st.Sync.State, st.Sync.Message = "paused", ""
 		case err != nil && connect.Unreachable(err):
