@@ -58,6 +58,22 @@ func main() {
 		URL:              "/",
 		Hidden:           background,
 		BackgroundColour: application.NewRGB(14, 14, 13),
+		Windows: application.WindowsWindow{
+			Theme: application.Dark,
+			// Match the body colour instead of the system accent colour.
+			CustomTheme: application.ThemeSettings{
+				DarkModeActive: &application.WindowTheme{
+					TitleBarColour:  application.NewRGBPtr(14, 14, 13),
+					TitleTextColour: application.NewRGBPtr(0xEC, 0xEB, 0xE4),
+					BorderColour:    application.NewRGBPtr(0x2B, 0x2B, 0x29),
+				},
+				DarkModeInactive: &application.WindowTheme{
+					TitleBarColour:  application.NewRGBPtr(14, 14, 13),
+					TitleTextColour: application.NewRGBPtr(0x8A, 0x89, 0x82),
+					BorderColour:    application.NewRGBPtr(0x2B, 0x2B, 0x29),
+				},
+			},
+		},
 	})
 	// Closing the window keeps nivue running in the tray.
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
