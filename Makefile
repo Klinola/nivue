@@ -8,7 +8,10 @@ build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o nivue ./cmd/nivue
 
 # The desktop app for Windows; cross-compiles from any OS.
+# The icon and version resources are generated, not committed.
+RESVERSION := $(shell git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)
 app:
+	go run ./tools/winres -icon app/icon-512.png -version $(or $(RESVERSION),0.0.0) -o app/rsrc_windows_amd64.syso
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS) -H windowsgui' -o dist/nivue-app.exe ./app
 
 # Wails needs GTK through cgo on Linux; the purego tag avoids it for tests.

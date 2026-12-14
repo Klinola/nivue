@@ -158,3 +158,7 @@ input.field:focus,select.field:focus,.btn:focus-visible,.chip:focus-visible,.nav
 .modal h2{font-size:14px}
 .modal .code{font-family:"IBM Plex Mono",monospace;font-size:34px;letter-spacing:.3em;text-align:center;padding:10px 0;color:#141810;background:#A9AE98;border:2px solid #050505;border-radius:3px;box-shadow:inset 0 2px 6px rgba(0,0,0,.45)}
 .modal .actions{display:flex;justify-content:flex-end;gap:10px}
+.brand{flex-direction:row;align-items:center;gap:12px}
+.brand img{width:44px;height:auto;flex:none}
+.brand>div{display:flex;flex-direction:column;gap:2px}
+.brand .v{color:var(--accent)}

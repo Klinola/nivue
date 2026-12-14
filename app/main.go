@@ -19,6 +19,9 @@ var version = "dev"
 //go:embed all:frontend
 var assets embed.FS
 
+//go:embed frontend/icon.png
+var appIcon []byte
+
 func main() {
 	svc, err := newService()
 	if err != nil {
@@ -38,6 +41,7 @@ func main() {
 	app := application.New(application.Options{
 		Name:        "nivue",
 		Description: "Independent photography software for Nikon cameras",
+		Icon:        appIcon,
 		Services:    []application.Service{application.NewService(svc)},
 		Assets:      application.AssetOptions{Handler: thumbHandler{s: svc, next: application.AssetFileServerFS(assets)}},
 		SingleInstance: &application.SingleInstanceOptions{

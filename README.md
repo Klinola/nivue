@@ -1,3 +1,5 @@
+<p align="center"><img src="app/frontend/icon.png" width="128" alt="nivue"></p>
+
 # nivue
 
 nivue lets a computer talk to Nikon cameras over Wi-Fi. It discovers the

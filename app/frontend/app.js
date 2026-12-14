@@ -500,7 +500,7 @@ function page() {
 function renderNav(cur) {
   const s = ST.sync;
   document.getElementById('nav').innerHTML =
-    `<div class="brand"><b>NIVUE</b><span>Made for Nikon</span></div>` +
+    `<div class="brand"><img src="logo.png" alt=""><div><b>NI<span class="v">V</span>UE</b><span>Made for Nikon</span></div></div>` +
     PAGES.map(([id, label, later]) => `<a href="#${id}" class="${id === cur ? 'on' : ''} ${later ? 'disabled' : ''}" ${id === cur ? 'aria-current="page"' : ''}>${I[id]}${label}${id === 'tasks' && s.toCopy > s.done ? `<span class="count">${s.toCopy - s.done}</span>` : ''}</a>`).join('') +
     `<div class="navfoot"><div><span class="dot" style="background:${ST.camera.online ? '#3E8E3A' : '#7A7A75'}"></span>${esc(nikonName())} ${ST.camera.online ? 'connected' : 'disconnected'}</div><div style="margin-top:2px">${STATE[s.state] || ''}</div></div>`;
 }

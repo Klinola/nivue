@@ -1,4 +1,5 @@
 # Build output
+*.syso
 /dist/
 /nivue
 *.exe
