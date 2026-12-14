@@ -34,6 +34,8 @@ var rawAllowed = map[ptp.OpCode]string{
 	0x90C2: "Nikon.ChangeCameraMode",
 	0x90C7: "Nikon.GetEvent",
 	0x90C8: "Nikon.DeviceReady",
+	0x90CC: "Nikon.GetPictCtrlData",
+	0x90CF: "Nikon.GetPicCtrlCapability",
 	0x941C: "Nikon.GetEventEx",
 	0x9421: "Nikon.GetObjectSize",
 	0x9431: "Nikon.GetPartialObjectEx",
