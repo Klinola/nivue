@@ -118,6 +118,7 @@ type Settings struct {
 	Kinds          map[string]bool `json:"kinds"`
 	RestoreMissing bool            `json:"restoreMissing"`
 	IntervalSec    int             `json:"intervalSec"`
+	AutoCopy       bool            `json:"autoCopy"`
 	StartAtLogin   bool            `json:"startAtLogin"`
 }
 
@@ -129,12 +130,13 @@ var AllKinds = []media.Kind{media.NEF, media.JPG, media.HIF, media.MOV, media.MP
 type Service struct {
 	app *application.App
 
-	mu       sync.Mutex
-	status   Status
-	cfg      config.Config
-	cfgPath  string
-	lastEmit time.Time
-	pending  bool
+	mu          sync.Mutex
+	status      Status
+	cfg         config.Config
+	cfgPath     string
+	lastEmit    time.Time
+	pending     bool
+	cardPending bool
 
 	worker *worker
 }
@@ -186,7 +188,7 @@ func (s *Service) Settings() Settings {
 	s.mu.Unlock()
 	st := Settings{
 		Library: cfg.Library, Pattern: cfg.Name, RestoreMissing: cfg.RestoreMissing(),
-		IntervalSec: int(interval(cfg) / time.Second), Kinds: map[string]bool{},
+		IntervalSec: int(interval(cfg) / time.Second), Kinds: map[string]bool{}, AutoCopy: !cfg.Manual,
 	}
 	if st.Pattern == "" {
 		st.Pattern = library.DefaultPattern
@@ -242,6 +244,7 @@ func (s *Service) SaveSettings(in Settings) error {
 	if in.RestoreMissing {
 		cfg.Missing = "restore"
 	}
+	cfg.Manual = !in.AutoCopy
 	cfg.Watch = config.Duration{Duration: time.Duration(max(in.IntervalSec, 15)) * time.Second}
 	if err := cfg.Save(s.cfgPath); err != nil {
 		return err
@@ -365,6 +368,26 @@ func (s *Service) update(force bool, f func(st *Status)) {
 	}
 }
 
+// notifyCard tells the front end the card list changed; it fetches it with
+// Card. Bursts are coalesced.
+func (s *Service) notifyCard() {
+	s.mu.Lock()
+	if s.cardPending {
+		s.mu.Unlock()
+		return
+	}
+	s.cardPending = true
+	s.mu.Unlock()
+	time.AfterFunc(400*time.Millisecond, func() {
+		s.mu.Lock()
+		s.cardPending = false
+		s.mu.Unlock()
+		if s.app != nil {
+			s.app.Event.Emit("card")
+		}
+	})
+}
+
 func (s *Service) config() config.Config {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -456,6 +479,10 @@ type thumbHandler struct {
 }
 
 func (h thumbHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/cardthumb" {
+		h.s.cardThumb(w, r)
+		return
+	}
 	if r.URL.Path != "/thumb" {
 		h.next.ServeHTTP(w, r)
 		return

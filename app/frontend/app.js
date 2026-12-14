@@ -7,9 +7,14 @@ let SET = null;         // settings being edited
 let setMsg = '';        // result of the last save
 let preview = [];       // example paths for the pattern being edited
 let previewErr = '';
+let CARD = null;        // card browser contents
+let FILTER = 'new';
+const SEL = new Set();  // selected shot ids
+let importMsg = '';
+let SET_AUTO = true;    // background sync copies everything new
 
 const PAGES = [
-  ['overview', 'Overview'], ['import', 'Import', 'later'], ['tasks', 'Tasks'],
+  ['overview', 'Overview'], ['import', 'Import'], ['tasks', 'Tasks'],
   ['library', 'Library', 'later'], ['camera', 'Camera'], ['settings', 'Settings'],
 ];
 
@@ -271,7 +276,68 @@ ${c.model ? '' : '<div class="notice">No camera has connected yet.</div>'}
 v.later = (title, what) => `
 <div class="head"><div>${plate(title)}<p class="sub">${what}</p></div></div>
 <div class="notice">This screen comes in a later version. Background sync already copies everything new.</div>`;
-v.import = () => v.later('Import', 'Browse the card by shoot and pick what to import.');
+const STATE_TAG = { new: 'New', library: 'In library', deleted: 'Deleted here', excluded: 'Not copied', picked: 'Queued' };
+const FILTERS = [
+  ['new', 'New', (sh) => sh.state === 'new' || sh.state === 'picked'],
+  ['all', 'All', () => true],
+  ['library', 'In library', (sh) => sh.state === 'library'],
+  ['raw', 'RAW', (sh) => sh.kinds.includes('NEF')],
+  ['jpg', 'JPG', (sh) => sh.kinds.includes('JPG')],
+  ['video', 'Video', (sh) => /MOV|MP4/.test(sh.kinds)],
+];
+const kindLabel = (k) => k.replace('NEF', 'RAW');
+const selectable = (sh) => sh.state !== 'library' && sh.state !== 'picked';
+
+function allShots() { return (CARD?.shoots || []).flatMap((s) => s.shots); }
+
+function shootTitle(s) {
+  const a = new Date(s.start), b = new Date(s.end);
+  const t = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${a.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · ${t(a)}${+a === +b ? '' : '–' + t(b)}`;
+}
+
+v.import = () => {
+  const head = `<div class="head"><div>${plate('Import')}<p class="sub">What is on the card right now. Pick shots to import${ST && SET_AUTO ? ', or let background sync take everything new' : ''}.</p></div>
+    <div class="faint" style="font-size:13px">${CARD?.ready ? 'Card read ' + esc(ago(CARD.read)) : ''}</div></div>`;
+  if (!CARD) return head + '<div class="empty">Loading…</div>';
+  if (!CARD.ready) return head + '<div class="notice">The card is read the next time the camera connects. Turn it on with its Connect to computer profile selected.</div>';
+  const f = FILTERS.find((x) => x[0] === FILTER) || FILTERS[0];
+  const counts = Object.fromEntries(FILTERS.map(([id, , fn]) => [id, allShots().filter(fn).length]));
+  const shoots = CARD.shoots.map((s) => ({ ...s, shots: s.shots.filter(f[2]) })).filter((s) => s.shots.length);
+  const sel = allShots().filter((sh) => SEL.has(sh.id));
+  const selBytes = sel.reduce((n, sh) => n + sh.size, 0);
+  return head + `
+<div class="row" style="gap:8px;align-items:center">
+  ${FILTERS.map(([id, label]) => `<button class="chip ${FILTER === id ? 'on' : ''}" data-act="filter" data-id="${id}">${label} ${counts[id]}</button>`).join('')}
+</div>
+${shoots.length ? shoots.map((s) => `
+<section style="display:flex;flex-direction:column;gap:10px">
+  <div class="row" style="align-items:baseline;gap:12px"><h2>${shootTitle(s)}</h2><span class="muted" style="font-size:13px">${s.shots.length} shots${s.new ? ` · ${s.new} new` : ''}</span>
+    ${s.shots.some(selectable) ? `<button data-act="selshoot" data-id="${esc(s.id)}" style="margin-left:auto;background:none;border:none;color:var(--accent);cursor:pointer;font-size:13px">Select all new</button>` : ''}</div>
+  <div class="film"><span class="edge">NIVUE 400 ▸ ${esc(s.id.slice(4, 8))}</span><div class="thumbs">
+  ${s.shots.map((sh) => {
+    const on = SEL.has(sh.id), t = new Date(sh.time);
+    const time = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const isMovie = /MOV|MP4/.test(sh.kinds);
+    return `<button class="tile ${on ? 'sel' : ''}" data-act="pick" data-id="${esc(sh.id)}" aria-pressed="${on}" ${selectable(sh) ? '' : 'aria-disabled="true"'} aria-label="${esc(kindLabel(sh.kinds))} ${sh.shutter ? 'shot ' + sh.shutter : ''} at ${time}, ${STATE_TAG[sh.state]}">
+      <div class="img" style="background:#1A1A19;opacity:${sh.state === 'library' && !on ? 0.55 : 1}">
+        ${isMovie ? '<span class="movie">MOVIE</span>' : `<img src="/cardthumb?k=${encodeURIComponent(sh.thumb)}" alt="" loading="lazy">`}
+        <span class="imprint">${time.replace(':', ' ')}</span></div>
+      <span class="tag l">${esc(kindLabel(sh.kinds))}${sh.derived ? ' · edit' : ''}</span>
+      <span class="tag r ${sh.state === 'new' ? 'new' : ''}">${STATE_TAG[sh.state]}</span>
+      <div class="cap"><span class="fr">${sh.shutter ? '▸ ' + sh.shutter : '▸ —'}</span><span>${size(sh.size)}</span></div>
+    </button>`;
+  }).join('')}
+  </div></div>
+</section>`).join('') : '<div class="card muted">Nothing on the card matches this filter.</div>'}
+<div class="dock">
+  <div style="flex:1 1 260px;min-width:0"><div style="font-weight:500">${sel.length ? `${sel.length} selected · ${size(selBytes)}` : 'Nothing selected'}</div>
+    <div class="muted mono">to ${esc(ST.library.path || 'the library')}</div></div>
+  ${importMsg}
+  <button class="btn" data-act="clearsel" ${sel.length ? '' : 'disabled'}>Clear</button>
+  <button class="btn primary" data-act="import" ${sel.length ? '' : 'disabled'}>Import selected</button>
+</div>`;
+};
 v.library = () => v.later('Library', 'Browse, cull and rate what is in the library.');
 
 v.settings = () => {
@@ -291,7 +357,11 @@ v.settings = () => {
   <div class="row" style="gap:6px;font-size:12px;align-items:center"><span class="faint">Fields:</span>${['{yyyy}', '{mm}', '{dd}', '{HH}', '{MM}', '{SS}', '{shutter}', '{serial}', '{kind}'].map((t) => `<code style="padding:3px 8px;border-radius:2px;background:#232321">${t}</code>`).join('')}</div>
   <div class="well"><div class="faint" style="margin-bottom:6px">Preview</div>${previewErr ? `<div class="err">${esc(previewErr)}</div>` : preview.map((l) => `<div class="mono" style="padding:2px 0">${esc(l)}</div>`).join('')}</div>
 </section>
-<section class="card" style="gap:0"><h2 style="margin-bottom:8px">What to copy</h2>
+<section class="card"><h2>Copying</h2>
+  <label style="display:flex;gap:10px"><input type="radio" name="auto" value="1" ${SET.autoCopy ? 'checked' : ''} style="margin-top:3px"><span>Copy every new file automatically<br><span class="muted" style="font-size:13px">Whenever the camera is on the network.</span></span></label>
+  <label style="display:flex;gap:10px"><input type="radio" name="auto" value="0" ${SET.autoCopy ? '' : 'checked'} style="margin-top:3px"><span>Only copy what I pick on the Import screen<br><span class="muted" style="font-size:13px">The card is still read in the background, so it is ready to browse.</span></span></label>
+</section>
+<section class="card" style="gap:0"><h2 style="margin-bottom:8px">What to copy automatically</h2>
   ${Object.keys(SET.kinds).map((k) => `<label class="row" style="align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-kind="${k}" ${SET.kinds[k] ? 'checked' : ''}><b style="width:60px;font-weight:500">${k}</b><span class="muted" style="font-size:13px">${KIND_NOTES[k] || ''}</span></label>`).join('')}
 </section>
 <section class="card"><h2>When I delete a photo from the library</h2>
@@ -326,7 +396,7 @@ function render() {
   const cur = page();
   renderNav(cur);
   const view = document.getElementById('view');
-  if (cur === 'settings' && view.dataset.page === 'settings') {
+  if ((cur === 'settings' || cur === 'import') && view.dataset.page === cur) {
     // Keep the form the user is editing; only refresh the status strip.
     view.querySelector('.lcd').outerHTML = lcd();
     return;
@@ -358,14 +428,15 @@ function readForm() {
   document.querySelectorAll('[data-kind]').forEach((el) => { SET.kinds[el.dataset.kind] = el.checked; });
   SET.restoreMissing = q('input[name=missing]:checked').value === 'restore';
   SET.startAtLogin = q('#f-login').checked;
+  SET.autoCopy = q('input[name=auto]:checked').value === '1';
   SET.intervalSec = +q('#f-interval').value;
 }
 
-function rerenderSettings() {
-  const view = document.getElementById('view');
-  view.dataset.page = '';
+function rerender() {
+  document.getElementById('view').dataset.page = '';
   render();
 }
+const rerenderSettings = rerender;
 
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]');
@@ -375,6 +446,35 @@ document.addEventListener('click', async (e) => {
     case 'resume': await call('Resume'); break;
     case 'syncnow': await call('SyncNow'); break;
     case 'openlib': call('OpenLibrary').catch(() => {}); break;
+    case 'filter': FILTER = b.dataset.id; rerender(); break;
+    case 'pick': {
+      const sh = allShots().find((x) => x.id === b.dataset.id);
+      if (!sh || !selectable(sh)) break;
+      SEL.has(sh.id) ? SEL.delete(sh.id) : SEL.add(sh.id);
+      importMsg = '';
+      rerender();
+      break;
+    }
+    case 'selshoot': {
+      const s = CARD.shoots.find((x) => x.id === b.dataset.id);
+      s?.shots.filter((sh) => selectable(sh) && sh.state !== 'excluded' && sh.state !== 'deleted').forEach((sh) => SEL.add(sh.id));
+      rerender();
+      break;
+    }
+    case 'clearsel': SEL.clear(); importMsg = ''; rerender(); break;
+    case 'import': {
+      const keys = allShots().filter((sh) => SEL.has(sh.id)).flatMap((sh) => sh.keys);
+      try {
+        await call('Import', keys);
+        importMsg = `<span class="saved">${SEL.size} queued</span>`;
+        SEL.clear();
+        CARD = await call('Card');
+      } catch (err) {
+        importMsg = `<span class="err">${esc(err.message || err)}</span>`;
+      }
+      rerender();
+      break;
+    }
     case 'choose': {
       readForm();
       const dir = await call('ChooseFolder').catch(() => '');
@@ -391,6 +491,7 @@ document.addEventListener('click', async (e) => {
       readForm();
       try {
         await call('SaveSettings', SET);
+        SET_AUTO = SET.autoCopy;
         setMsg = '<span class="saved">Saved</span>';
       } catch (err) {
         setMsg = `<span class="err">${esc(err.message || err)}</span>`;
@@ -414,8 +515,19 @@ document.addEventListener('input', (e) => {
 
 window.addEventListener('hashchange', async () => {
   if (page() === 'settings') await openSettings();
+  if (page() === 'import') CARD = await call('Card');
   render();
   document.getElementById('view').scrollTo(0, 0);
+});
+
+Events.On('card', async () => {
+  CARD = await call('Card');
+  if (page() === 'import') {
+    const view = document.getElementById('view');
+    const y = view.scrollTop;
+    rerender();
+    view.scrollTop = y;
+  }
 });
 
 Events.On('status', (ev) => {
@@ -424,6 +536,8 @@ Events.On('status', (ev) => {
 });
 
 ST = await call('Status');
+SET_AUTO = (await call('Settings')).autoCopy;
 if (page() === 'settings') await openSettings();
+if (page() === 'import') CARD = await call('Card');
 render();
 setInterval(() => { if (page() === 'overview') render(); }, 30000); // keep "ago" times fresh

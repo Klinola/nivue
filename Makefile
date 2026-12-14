@@ -2,14 +2,21 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PLATFORMS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64
 
-.PHONY: build test dist clean
+.PHONY: build app test dist clean
 
 build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o nivue ./cmd/nivue
 
+# The desktop app for Windows; cross-compiles from any OS.
+app:
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '$(LDFLAGS) -H windowsgui' -o dist/nivue-app.exe ./app
+
+# Wails needs GTK through cgo on Linux; the purego tag avoids it for tests.
 test:
-	go vet ./...
-	go test -race ./...
+	go vet ./cmd/... ./internal/...
+	go test -race ./cmd/... ./internal/...
+	CGO_ENABLED=0 go vet -tags purego ./app
+	CGO_ENABLED=0 go test -tags purego ./app
 
 dist:
 	@for p in $(PLATFORMS); do \

@@ -22,8 +22,13 @@ type worker struct {
 	mu        sync.Mutex
 	paused    bool
 	cancelRun context.CancelFunc
-	dialer    *connect.Dialer
-	dialerFor string // host the dialer was made for
+	shared    *connect.Shared
+	sharedFor string // host the session was made for
+
+	decisions []engine.Decision // what the last run found on the card
+	byKey     map[string]engine.Decision
+	readAt    time.Time
+	picked    map[string]bool // files the user asked to import
 }
 
 func newWorker(s *Service) *worker {
@@ -103,10 +108,27 @@ func (w *worker) runOnce(ctx context.Context) {
 	}
 
 	w.mu.Lock()
-	if w.dialer == nil || w.dialerFor != cfg.Host {
-		w.dialer, w.dialerFor = &connect.Dialer{Host: cfg.Host, ID: id}, cfg.Host
+	if w.shared == nil || w.sharedFor != cfg.Host {
+		if w.shared != nil {
+			w.shared.Close()
+		}
+		d := &connect.Dialer{Host: cfg.Host, ID: id}
+		w.shared, w.sharedFor = &connect.Shared{Dial: d.Dial}, cfg.Host
 	}
-	d := w.dialer
+	shared := w.shared
+	opt := cfg.EngineOptions()
+	if cfg.Manual {
+		opt.Only = map[string]bool{} // copy only what was picked
+	}
+	for k := range w.picked {
+		if opt.Only == nil {
+			opt.Only = map[string]bool{}
+		}
+		opt.Only[k] = true
+	}
+	if opt.Only != nil {
+		opt.Kinds = nil // a picked file is copied whatever its kind
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	w.cancelRun = cancel
 	w.mu.Unlock()
@@ -123,9 +145,21 @@ func (w *worker) runOnce(ctx context.Context) {
 		st.Sync = SyncView{State: "checking", Message: "Looking for the camera"}
 	})
 
-	rep := &reporter{s: w.s, lib: lib}
-	e := &engine.Engine{Lib: lib, Dial: d.Dial, Opt: cfg.EngineOptions(), Report: rep}
+	rep := &reporter{s: w.s, w: w, lib: lib}
+	e := &engine.Engine{Lib: lib, Dial: shared.Get, Opt: opt, Report: rep}
 	res, err := e.Run(runCtx)
+	if err != nil && connect.Unreachable(err) {
+		shared.Close()
+	}
+	if err == nil {
+		w.mu.Lock()
+		for k := range w.picked {
+			if d, ok := w.byKey[k]; ok && d.Action != engine.Copy {
+				delete(w.picked, k) // handled: copied in this run or already there
+			}
+		}
+		w.mu.Unlock()
+	}
 
 	libView, runs = libraryView(lib)
 	paused := w.isPaused()
@@ -154,9 +188,59 @@ func (w *worker) runOnce(ctx context.Context) {
 	})
 }
 
+// pick queues files for import and starts a run.
+func (w *worker) pick(keys []string) {
+	w.mu.Lock()
+	if w.picked == nil {
+		w.picked = map[string]bool{}
+	}
+	for _, k := range keys {
+		w.picked[k] = true
+	}
+	w.paused = false
+	w.mu.Unlock()
+	w.s.notifyCard()
+	w.kick()
+}
+
+func (w *worker) sharedSession() *connect.Shared {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.shared
+}
+
+func (w *worker) decision(key string) (engine.Decision, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	d, ok := w.byKey[key]
+	return d, ok
+}
+
+func (w *worker) cardList() CardList {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.decisions == nil {
+		return CardList{}
+	}
+	return cardList(w.decisions, w.picked, w.readAt)
+}
+
+func (w *worker) setDecisions(all []engine.Decision) {
+	w.mu.Lock()
+	w.decisions = all
+	w.byKey = make(map[string]engine.Decision, len(all))
+	for _, d := range all {
+		w.byKey[d.Key] = d
+	}
+	w.readAt = time.Now()
+	w.mu.Unlock()
+	w.s.notifyCard()
+}
+
 // reporter turns engine progress into status updates.
 type reporter struct {
 	s   *Service
+	w   *worker
 	lib *library.Library
 
 	fileStart  time.Time
@@ -182,6 +266,8 @@ func (r *reporter) CameraStatus(cs camera.Status) {
 		st.Camera.Clock = stamp(cs.Clock)
 	})
 }
+
+func (r *reporter) Card(all []engine.Decision) { r.w.setDecisions(all) }
 
 func (r *reporter) Listed(n int) {
 	r.s.update(true, func(st *Status) { st.Sync.Found = n })
@@ -236,6 +322,7 @@ func (r *reporter) FileProgress(it engine.Item, done uint64) {
 
 func (r *reporter) FileDone(it engine.Item, path string, _ time.Duration) {
 	r.doneBefore += it.Entry.Size
+	r.w.markCopied(it.Key, path)
 	r.s.update(true, func(st *Status) {
 		st.Sync.Done++
 		st.Sync.BytesDone = r.doneBefore
@@ -259,4 +346,18 @@ func (r *reporter) Retrying(err error, wait time.Duration) {
 	r.s.update(true, func(st *Status) {
 		st.Sync.Message = "Connection problem, retrying in " + wait.String()
 	})
+}
+
+// markCopied records that a file reached the library during a run.
+func (w *worker) markCopied(key, path string) {
+	w.mu.Lock()
+	for i := range w.decisions {
+		if w.decisions[i].Key == key {
+			w.decisions[i].Action, w.decisions[i].Path = engine.SkipPresent, path
+			w.byKey[key] = w.decisions[i]
+		}
+	}
+	delete(w.picked, key)
+	w.mu.Unlock()
+	w.s.notifyCard()
 }

@@ -31,6 +31,9 @@ type Config struct {
 	Missing string   `toml:"missing,omitempty"`
 	Host    string   `toml:"host,omitempty"` // fixed camera address; empty means discover
 	Watch   Duration `toml:"watch_interval,omitempty"`
+	// Manual makes the app copy only files picked in the card browser
+	// instead of everything new. The command line ignores it.
+	Manual bool `toml:"manual,omitempty"`
 }
 
 // RestoreMissing reports whether files deleted from the library are copied
