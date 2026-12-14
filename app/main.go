@@ -39,7 +39,7 @@ func main() {
 		Name:        "nivue",
 		Description: "Wireless sync for Nikon cameras",
 		Services:    []application.Service{application.NewService(svc)},
-		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
+		Assets:      application.AssetOptions{Handler: thumbHandler{s: svc, next: application.AssetFileServerFS(assets)}},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID:               "io.github.klinola.nivue",
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) { show() },

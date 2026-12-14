@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	"github.com/Klinola/nivue/internal/config"
 	"github.com/Klinola/nivue/internal/library"
 	"github.com/Klinola/nivue/internal/media"
+	"github.com/Klinola/nivue/internal/state"
 )
 
 // Status is everything the window and tray show. It is sent whole on every
@@ -88,9 +90,16 @@ type LibraryView struct {
 }
 
 type DayView struct {
-	Date  string `json:"date"` // YYYY-MM-DD
-	Files int    `json:"files"`
-	Bytes int64  `json:"bytes"`
+	Date    string   `json:"date"` // YYYY-MM-DD
+	Files   int      `json:"files"`
+	Bytes   int64    `json:"bytes"`
+	Samples []Sample `json:"samples"` // a few photos spread over the day
+}
+
+// Sample is a photo shown as a thumbnail; Path is relative to the library.
+type Sample struct {
+	Path string `json:"path"`
+	Time string `json:"time"` // HH:MM, local capture time
 }
 
 type RunView struct {
@@ -370,6 +379,8 @@ func libraryView(lib *library.Library) (LibraryView, []RunView) {
 		return v, nil
 	}
 	days := map[string]*DayView{}
+	shots := map[string][]state.Asset{} // photos per day, one per shot
+	seen := map[string]bool{}
 	for _, a := range assets {
 		v.Files++
 		v.Bytes += a.Size
@@ -377,12 +388,21 @@ func libraryView(lib *library.Library) (LibraryView, []RunView) {
 		if a.ID.Captured.IsZero() {
 			continue
 		}
-		d := a.ID.Captured.Format("2006-01-02")
+		local := a.ID.Captured.In(time.Local)
+		d := local.Format("2006-01-02")
 		if days[d] == nil {
 			days[d] = &DayView{Date: d}
 		}
 		days[d].Files++
 		days[d].Bytes += a.Size
+		if a.ID.Kind != media.JPG && a.ID.Kind != media.NEF {
+			continue
+		}
+		shot := fmt.Sprintf("%s-%d-%d", a.ID.Serial, a.ID.Shutter, a.ID.Modified.UnixNano())
+		if !seen[shot] {
+			seen[shot] = true
+			shots[d] = append(shots[d], a)
+		}
 	}
 	for _, d := range days {
 		v.Days = append(v.Days, *d)
@@ -390,6 +410,13 @@ func libraryView(lib *library.Library) (LibraryView, []RunView) {
 	sort.Slice(v.Days, func(i, j int) bool { return v.Days[i].Date > v.Days[j].Date })
 	if len(v.Days) > 5 {
 		v.Days = v.Days[:5]
+	}
+	for i := range v.Days {
+		list := shots[v.Days[i].Date]
+		sort.Slice(list, func(a, b int) bool { return list[a].ID.Captured.Before(list[b].ID.Captured) })
+		for _, a := range spread(list, 4) {
+			v.Days[i].Samples = append(v.Days[i].Samples, Sample{Path: a.Path, Time: a.ID.Captured.In(time.Local).Format("15:04")})
+		}
 	}
 	var runs []RunView
 	if rs, err := lib.DB.LastRuns(6); err == nil {
@@ -406,4 +433,45 @@ func stamp(t time.Time) string {
 		return ""
 	}
 	return t.Format(time.RFC3339)
+}
+
+// spread picks up to n items evenly from a sorted list, first and last
+// included.
+func spread[T any](list []T, n int) []T {
+	if len(list) <= n {
+		return list
+	}
+	out := make([]T, n)
+	for i := range n {
+		out[i] = list[i*(len(list)-1)/(n-1)]
+	}
+	return out
+}
+
+// thumbHandler serves /thumb?p=<library-relative path> with the file's
+// embedded preview, and passes every other request to the front end.
+type thumbHandler struct {
+	s    *Service
+	next http.Handler
+}
+
+func (h thumbHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/thumb" {
+		h.next.ServeHTTP(w, r)
+		return
+	}
+	root := h.s.config().Library
+	rel := filepath.FromSlash(r.URL.Query().Get("p"))
+	if root == "" || rel == "" || filepath.IsAbs(rel) || !filepath.IsLocal(rel) {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := media.Thumbnail(filepath.Join(root, rel))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "max-age=86400")
+	w.Write(b)
 }

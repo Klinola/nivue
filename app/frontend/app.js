@@ -197,7 +197,7 @@ ${s.state === 'error' ? `<div class="notice">${esc(s.message)}</div>` : ''}
     <div class="kv" style="margin-bottom:8px"><h2>Recent days</h2><button class="btn" data-act="openlib" style="padding:5px 10px">Open folder</button></div>
     ${(lib.days || []).length ? lib.days.map((d) => `
       <div style="display:flex;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line);flex-wrap:wrap">
-        <div class="frames" aria-hidden="true">${[0, 1, 2, 3].map(() => `<div class="fr"><span>'${d.date.slice(2, 4)} ${d.date.slice(5, 7)} ${d.date.slice(8)}</span></div>`).join('')}</div>
+        <div class="frames">${(d.samples || []).map((x) => `<div class="fr"><img src="/thumb?p=${encodeURIComponent(x.path)}" alt="Photo taken at ${esc(x.time)}" loading="lazy"><span>${esc(x.time.replace(':', ' '))}</span></div>`).join('')}</div>
         <div style="flex:1 1 160px"><div style="font-weight:500">${dayLabel(d.date)}</div><div class="muted" style="font-size:13px">${d.files} files · ${size(d.bytes)}</div></div>
       </div>`).join('') : '<div class="empty">Nothing in the library yet.</div>'}
   </article>

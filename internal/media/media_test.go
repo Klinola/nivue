@@ -179,3 +179,31 @@ func TestIdentifyTruncatedInputs(t *testing.T) {
 		Identify(tf[:n]) // must not panic
 	}
 }
+
+func TestThumbnailFromJPEGIFD1(t *testing.T) {
+	thumb := []byte{0xFF, 0xD8, 0xFF, 0xDB, 1, 2, 3, 0xFF, 0xD9}
+	w := newTIFFBuilder()
+	first := w.ifd([]tag{ascii(0x0110, "NIKON Z f")})
+	w.setFirst(first)
+	ifd1 := w.ifd([]tag{long(0x0201, 0), long(0x0202, uint32(len(thumb)))})
+	binary.LittleEndian.PutUint32(w.b[first+2+12:], ifd1) // IFD0 → IFD1
+	thumbOff := uint32(len(w.b))
+	w.b = append(w.b, thumb...)
+	binary.LittleEndian.PutUint32(w.b[ifd1+2+8:], thumbOff)
+
+	app1 := append([]byte("Exif\x00\x00"), w.b...)
+	b := []byte{0xFF, 0xD8, 0xFF, 0xE1}
+	b = binary.BigEndian.AppendUint16(b, uint16(len(app1)+2))
+	b = append(append(b, app1...), 0xFF, 0xD9)
+	path := filepath.Join(t.TempDir(), "a.jpg")
+	os.WriteFile(path, b, 0o644)
+
+	got, err := Thumbnail(path)
+	if err != nil || string(got) != string(thumb) {
+		t.Fatalf("got % x, %v", got, err)
+	}
+	os.WriteFile(path, []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 2, 0xFF, 0xD9}, 0o644)
+	if _, err := Thumbnail(path); err == nil {
+		t.Fatal("thumbnail from a JPEG without EXIF")
+	}
+}
