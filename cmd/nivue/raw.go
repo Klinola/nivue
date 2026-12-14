@@ -40,6 +40,8 @@ var rawAllowed = map[ptp.OpCode]string{
 	0x9434: "Nikon.GetObjectsMetaData",
 	0x9435: "Nikon.ChangeApplicationMode",
 	0x9439: "Nikon.GetVendorCodes",
+	0x943A: "Nikon.GetDevicePropDescEx",
+	0x943B: "Nikon.GetDevicePropValueEx",
 }
 
 func cmdRaw(ctx context.Context, args []string) error {
