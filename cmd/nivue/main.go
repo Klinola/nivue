@@ -31,6 +31,11 @@ var version = "dev"
 const usage = `nivue - Nikon camera interaction over Wi-Fi
 
 Usage:
+  nivue sync                copy new files from the camera into the library
+  nivue watch               sync whenever the camera is on the network
+  nivue status              show what the library holds and recent runs
+  nivue verify              re-hash every file in the library
+
   nivue discover            list cameras advertising PTP/IP on the LAN
   nivue pair                pair this computer with a camera on its pairing screen
   nivue probe               run the standard-operation checklist and download one file
@@ -55,6 +60,10 @@ func main() {
 	defer stop()
 
 	cmds := map[string]func(context.Context, []string) error{
+		"sync":     cmdSync,
+		"watch":    cmdWatch,
+		"status":   cmdStatus,
+		"verify":   cmdVerify,
 		"discover": cmdDiscover,
 		"pair":     cmdPair,
 		"probe":    cmdProbe,

@@ -27,6 +27,8 @@ type Options struct {
 	RestoreMissing bool
 	// Chunk is the size of each ranged read. 0 means DefaultChunk.
 	Chunk uint64
+	// Limit caps the number of files copied in one run. 0 means no limit.
+	Limit int
 }
 
 // DefaultChunk balances throughput against the cost of a retried request.
@@ -61,6 +63,10 @@ func Plan(items []Item, st *library.Status, opt Options) (jobs []Item, skipped m
 		}
 	}
 	sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].Captured().After(jobs[j].Captured()) })
+	if opt.Limit > 0 && len(jobs) > opt.Limit {
+		skipped["over the limit for this run"] = len(jobs) - opt.Limit
+		jobs = jobs[:opt.Limit]
+	}
 	return jobs, skipped
 }
 
