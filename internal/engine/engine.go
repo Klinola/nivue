@@ -233,10 +233,11 @@ func (e *Engine) withRetry(ctx context.Context, op func() error) error {
 // from the camera refusing an operation.
 func isTransport(err error) bool {
 	var pe *ptp.Error
-	return !errors.As(err, &pe) && !errors.Is(err, errVerify)
+	return !errors.As(err, &pe) && !errors.Is(err, ErrVerify)
 }
 
-var errVerify = errors.New("verification failed")
+// ErrVerify marks a download that arrived but failed its checks.
+var ErrVerify = errors.New("verification failed")
 
 // copy downloads a file into its partial path, verifies it and moves it
 // into the library. A partial file from an earlier attempt is resumed.
@@ -277,7 +278,7 @@ func (e *Engine) copy(it Item, st *library.Status) (string, error) {
 
 	if err := e.verify(part, it); err != nil {
 		os.Remove(part) // start over next time rather than resume bad data
-		return "", fmt.Errorf("%w: %v", errVerify, err)
+		return "", fmt.Errorf("%w: %v", ErrVerify, err)
 	}
 
 	rel := e.Lib.FreeName(it.ID, st.Paths)

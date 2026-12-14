@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -144,7 +145,7 @@ func (w *worker) runOnce(ctx context.Context) {
 	libView, runs := libraryView(lib)
 	w.s.update(true, func(st *Status) {
 		st.Library, st.Runs = libView, runs
-		st.Sync = SyncView{State: "checking", Message: "Looking for the camera"}
+		st.Sync = SyncView{State: "looking"}
 	})
 
 	rep := &reporter{s: w.s, w: w, lib: lib}
@@ -180,18 +181,18 @@ func (w *worker) runOnce(ctx context.Context) {
 			st.Sync.State, st.Sync.Message = "paused", ""
 		case err != nil && connect.Unreachable(err):
 			st.Camera.Online = false
-			st.Sync.State, st.Sync.Message = "waiting", "Waiting for the camera"
+			st.Sync.State, st.Sync.Message = "waiting", ""
 		case errors.Is(err, connect.ErrNotPaired):
 			st.Camera.Online = false
-			st.Sync.State, st.Sync.Message = "error", "The camera does not trust this computer. Pair it with: nivue pair"
+			st.Sync.State, st.Sync.Message = "pairing", "Nikon pairing required."
 		case err != nil:
 			st.Sync.State, st.Sync.Message = "error", err.Error()
 		default:
 			st.Camera.LastSeen = time.Now().Format(time.RFC3339)
-			st.Sync.State = "idle"
-			st.Sync.Message = ""
+			st.Sync.State, st.Sync.Message = "idle", ""
 			if res.Failed > 0 {
-				st.Sync.Message = "Some files could not be copied; they are retried at the next check."
+				st.Sync.State = "partial"
+				st.Sync.Message = "Some files could not be copied. Failed transfers will be retried during the next sync."
 			}
 		}
 	})
@@ -261,7 +262,7 @@ func (r *reporter) Connected(model, serial string) {
 	r.s.update(true, func(st *Status) {
 		st.Camera.Online, st.Camera.Model, st.Camera.Serial = true, model, serial
 		st.Camera.LastSeen = time.Now().Format(time.RFC3339)
-		st.Sync.State, st.Sync.Message = "checking", "Reading the card"
+		st.Sync.State, st.Sync.Message = "scanning", ""
 	})
 }
 
@@ -347,13 +348,18 @@ func (r *reporter) FileFailed(it engine.Item, err error) {
 	r.s.update(true, func(st *Status) {
 		st.Sync.Failed++
 		st.Sync.Current = nil
-		st.Sync.Problems = append(st.Sync.Problems, FileView{Name: r.name(it), Size: it.Entry.Size, Error: err.Error()})
+		kind := "transfer"
+		if errors.Is(err, engine.ErrVerify) {
+			kind = "verification"
+		}
+		st.Sync.Problems = append(st.Sync.Problems, FileView{Name: r.name(it), Size: it.Entry.Size, Error: err.Error(), Kind: kind})
 	})
 }
 
 func (r *reporter) Retrying(err error, wait time.Duration) {
 	r.s.update(true, func(st *Status) {
-		st.Sync.Message = "Connection problem, retrying in " + wait.String()
+		st.Sync.State = "reconnecting"
+		st.Sync.Message = fmt.Sprintf("Connection interrupted. Retrying in %d s.", int(wait.Seconds()))
 	})
 }
 
@@ -394,11 +400,19 @@ func (w *worker) runBackup(ctx context.Context, lib *library.Library, target str
 		b.Backed, b.Total = len(res.Backed), len(assets)
 		b.Failed = nil
 		for _, f := range res.Failed {
-			b.Failed = append(b.Failed, FileView{Name: f.Path, Error: f.Err.Error()})
+			fv := FileView{Name: f.Path, Error: f.Err.Error(), Kind: "transfer"}
+			var be *backup.Error
+			if errors.As(f.Err, &be) {
+				fv.Error, fv.Detail = be.Msg, be.Detail
+				if be.Verification() {
+					fv.Kind = "verification"
+				}
+			}
+			b.Failed = append(b.Failed, fv)
 		}
 		switch {
 		case errors.Is(err, backup.ErrUnavailable):
-			b.State, b.Message = "unavailable", "The backup location is not reachable. Plug in the drive or wake the NAS; copying resumes on its own."
+			b.State, b.Message = "unavailable", "Backup location unavailable. Reconnect your external drive or network storage to resume backup."
 		case errors.Is(err, context.Canceled):
 			b.State = "waiting"
 		case err != nil:

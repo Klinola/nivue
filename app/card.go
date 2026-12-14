@@ -157,7 +157,7 @@ func (s *Service) Card() CardList { return s.worker.cardList() }
 // their kind is not selected.
 func (s *Service) Import(keys []string) error {
 	if len(keys) == 0 {
-		return fmt.Errorf("nothing selected")
+		return fmt.Errorf("Select at least one shot to import.")
 	}
 	s.worker.pick(keys)
 	return nil

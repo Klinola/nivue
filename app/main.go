@@ -37,7 +37,7 @@ func main() {
 
 	app := application.New(application.Options{
 		Name:        "nivue",
-		Description: "Wireless sync for Nikon cameras",
+		Description: "Independent photography software for Nikon cameras",
 		Services:    []application.Service{application.NewService(svc)},
 		Assets:      application.AssetOptions{Handler: thumbHandler{s: svc, next: application.AssetFileServerFS(assets)}},
 		SingleInstance: &application.SingleInstanceOptions{
@@ -104,7 +104,7 @@ func setupTray(app *application.App, svc *Service, show func()) {
 	tray.SetTooltip("nivue")
 
 	menu := app.NewMenu()
-	trayStatus = menu.Add("Waiting for the camera").SetEnabled(false)
+	trayStatus = menu.Add("Waiting for Nikon").SetEnabled(false)
 	menu.AddSeparator()
 	menu.Add("Open nivue").OnClick(func(*application.Context) { show() })
 	menu.Add("Sync now").OnClick(func(*application.Context) { svc.SyncNow() })
@@ -152,17 +152,25 @@ func statusLine(st Status) string {
 	s := st.Sync
 	switch s.State {
 	case "setup":
-		return "Choose a library folder"
-	case "checking":
-		return "Checking the camera"
+		return "Setup required"
+	case "looking":
+		return "Looking for Nikon"
+	case "scanning":
+		return "Scanning card"
 	case "syncing":
-		return fmt.Sprintf("Copying %d of %d", s.Done+1, s.ToCopy)
+		return fmt.Sprintf("Syncing · %d of %d", s.Done+1, s.ToCopy)
+	case "reconnecting":
+		return "Reconnecting"
 	case "idle":
 		return "Up to date"
+	case "partial":
+		return "Completed with errors"
 	case "paused":
 		return "Paused"
+	case "pairing":
+		return "Pairing required"
 	case "error":
-		return "Needs attention"
+		return "Sync failed"
 	}
-	return "Waiting for the camera"
+	return "Waiting for Nikon"
 }

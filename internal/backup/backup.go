@@ -44,6 +44,28 @@ type Failure struct {
 	Err  error
 }
 
+// Error is a failure with a message for people and optional technical
+// detail.
+type Error struct {
+	Msg    string
+	Detail string
+}
+
+func (e *Error) Error() string {
+	if e.Detail == "" {
+		return e.Msg
+	}
+	return e.Msg + " (" + e.Detail + ")"
+}
+
+// Verification reports whether the failure was a failed integrity check.
+func (e *Error) Verification() bool { return e.Msg == msgReadBack || e.Msg == msgSource }
+
+const (
+	msgSource   = "The library file no longer matches the original imported file."
+	msgReadBack = "Backup verification failed. Check your backup storage."
+)
+
 // Run brings the backup at target up to date with the library: every file
 // in the library gets a copy at the same relative path, verified by reading
 // it back. Files already recorded as copied are checked to still exist,
@@ -155,7 +177,7 @@ func copyOne(lib *library.Library, target string, a state.Asset) error {
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != a.SHA256 {
 		os.Remove(part)
-		return fmt.Errorf("library file no longer matches the copy made at import (sha256 %s, expected %s)", got[:12], a.SHA256[:12])
+		return &Error{Msg: msgSource, Detail: fmt.Sprintf("SHA-256: %s\nExpected SHA-256: %s", got, a.SHA256)}
 	}
 	sum, err := hashFile(part)
 	if err != nil {
@@ -164,7 +186,7 @@ func copyOne(lib *library.Library, target string, a state.Asset) error {
 	}
 	if sum != a.SHA256 {
 		os.Remove(part)
-		return errors.New("the copy read back differently; the backup drive may be failing")
+		return &Error{Msg: msgReadBack, Detail: fmt.Sprintf("SHA-256: %s\nExpected SHA-256: %s", sum, a.SHA256)}
 	}
 	if fi, err := os.Stat(dst); err == nil {
 		if fi.Size() == a.Size {
@@ -174,7 +196,7 @@ func copyOne(lib *library.Library, target string, a state.Asset) error {
 			}
 		}
 		os.Remove(part)
-		return fmt.Errorf("a different file already exists at %s", dst)
+		return &Error{Msg: fmt.Sprintf("A different file already exists at %s.", dst)}
 	}
 	if err := os.Rename(part, dst); err != nil {
 		os.Remove(part)

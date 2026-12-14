@@ -68,8 +68,9 @@ type SlotView struct {
 
 // SyncView is the state of the current or last run.
 type SyncView struct {
-	// State is one of: setup (no library chosen), waiting (no camera),
-	// checking, syncing, idle (camera here, nothing to copy), paused, error.
+	// State is one of: setup, waiting (no camera), looking, scanning,
+	// syncing, reconnecting, idle (up to date), partial (finished with
+	// failures), paused, pairing (camera does not trust us) or error.
 	State      string     `json:"state"`
 	Message    string     `json:"message"`
 	Found      int        `json:"found"`
@@ -86,10 +87,13 @@ type SyncView struct {
 }
 
 type FileView struct {
-	Name  string `json:"name"`
-	Size  uint64 `json:"size"`
-	Done  uint64 `json:"done"`
-	Error string `json:"error,omitempty"`
+	Name   string `json:"name"`
+	Size   uint64 `json:"size"`
+	Done   uint64 `json:"done"`
+	Error  string `json:"error,omitempty"`
+	Detail string `json:"detail,omitempty"` // technical detail, e.g. hashes
+	// Kind of failure: transfer or verification.
+	Kind string `json:"kind,omitempty"`
 }
 
 // CardView answers "can I format this card?".
@@ -234,10 +238,10 @@ func (s *Service) Settings() Settings {
 // with them.
 func (s *Service) SaveSettings(in Settings) error {
 	if in.Library == "" {
-		return errors.New("choose a library folder")
+		return errors.New("Choose a library folder.")
 	}
 	if !filepath.IsAbs(in.Library) {
-		return errors.New("the library folder must be a full path")
+		return errors.New("The library folder must be an absolute path.")
 	}
 	if err := checkPattern(in.Pattern); err != nil {
 		return err
@@ -260,7 +264,7 @@ func (s *Service) SaveSettings(in Settings) error {
 		}
 	}
 	if len(cfg.Kinds) == 0 {
-		return errors.New("choose at least one kind of file to copy")
+		return errors.New("Select at least one file type for automatic sync.")
 	}
 	if all {
 		cfg.Kinds = nil
@@ -272,11 +276,11 @@ func (s *Service) SaveSettings(in Settings) error {
 	cfg.Manual = !in.AutoCopy
 	cfg.Backup = strings.TrimSpace(in.Backup)
 	if cfg.Backup != "" && !filepath.IsAbs(cfg.Backup) {
-		return errors.New("the backup location must be a full path")
+		return errors.New("The backup location must be an absolute path.")
 	}
 	if cfg.Backup != "" {
 		if rel, err := filepath.Rel(cfg.Library, cfg.Backup); err == nil && (rel == "." || filepath.IsLocal(rel)) {
-			return errors.New("the backup location cannot be inside the library")
+			return errors.New("The backup location cannot be inside the library folder.")
 		}
 	}
 	cfg.Watch = config.Duration{Duration: time.Duration(max(in.IntervalSec, 15)) * time.Second}
@@ -291,7 +295,7 @@ func (s *Service) SaveSettings(in Settings) error {
 			err = s.app.Autostart.Disable()
 		}
 		if err != nil {
-			return fmt.Errorf("start at sign-in: %w", err)
+			return fmt.Errorf("Could not update launch at sign-in: %v.", err)
 		}
 	}
 	s.mu.Lock()
@@ -341,7 +345,7 @@ func (s *Service) OpenLibrary() error {
 	dir := s.cfg.Library
 	s.mu.Unlock()
 	if dir == "" {
-		return errors.New("no library folder yet")
+		return errors.New("Choose a library folder in Settings.")
 	}
 	return openFolder(dir)
 }
@@ -352,13 +356,13 @@ func (s *Service) Version() string { return version }
 func checkPattern(p string) error {
 	p = strings.TrimSpace(p)
 	if p == "" {
-		return errors.New("the file name pattern is empty")
+		return errors.New("Enter a naming pattern.")
 	}
 	if !strings.Contains(p, "{shutter}") && !strings.Contains(p, "{SS}") {
-		return errors.New("include {shutter} or {SS} so names stay unique")
+		return errors.New("Include {shutter} or {SS} to prevent duplicate file names.")
 	}
 	if strings.Contains(p, "..") || filepath.IsAbs(p) {
-		return errors.New("the pattern must stay inside the library folder")
+		return errors.New("The naming pattern must resolve to a path within the library folder.")
 	}
 	return nil
 }
