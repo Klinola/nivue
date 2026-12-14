@@ -312,7 +312,7 @@ ${c.model ? '' : '<div class="notice">No Nikon connected yet.</div>'}
   </div>
   <div class="card" style="flex:1 1 360px">
     <h2>Pairing</h2>
-    <p class="muted" style="margin:0;font-size:13px">Pair once for each “Connect to computer” profile on your Nikon.</p>
+    <p class="muted" style="margin:0;font-size:13px">Each “Connect to computer” profile requires a one-time pairing.</p>
     <div><button class="btn" data-act="pair">Pair Nikon</button></div>
   </div>
 </section>`;
@@ -440,7 +440,7 @@ function renderModal() {
   let body = '', actions = '';
   switch (p.step) {
     case 'intro':
-      body = `<p class="muted" style="margin:0">Connect your Nikon to nivue.</p><p style="margin:0;font-size:13px">On your Nikon, start pairing from Connect to computer.</p>`;
+      body = `<p class="muted" style="margin:0">Connect your Nikon to nivue.</p><p style="margin:0;font-size:13px">On your Nikon, open “Connect to computer” and start pairing.</p>`;
       actions = `<button class="btn" data-act="paircancel">Cancel</button><button class="btn primary" data-act="pairstart">Pair Nikon</button>`;
       break;
     case 'searching':
@@ -448,11 +448,11 @@ function renderModal() {
       actions = `<button class="btn" data-act="paircancel">Cancel</button>`;
       break;
     case 'notfound':
-      body = `<p style="margin:0">No Nikon found</p><p class="muted" style="margin:0;font-size:13px">On your Nikon, start pairing from Connect to computer.</p>`;
+      body = `<p style="margin:0">No Nikon found</p><p class="muted" style="margin:0;font-size:13px">On your Nikon, open “Connect to computer” and start pairing.</p>`;
       actions = `<button class="btn" data-act="paircancel">Cancel</button><button class="btn primary" data-act="pairstart">Try again</button>`;
       break;
     case 'code':
-      body = `<p style="margin:0">Nikon detected · ${esc(p.model || 'Nikon')}</p><p class="muted" style="margin:0;font-size:13px">Check that your Nikon shows this code.</p><div class="code" aria-label="Code ${esc(p.code)}">${esc(p.code)}</div>`;
+      body = `<p style="margin:0">Nikon detected · ${esc(p.model || 'Nikon')}</p><p class="muted" style="margin:0;font-size:13px">Make sure this code matches the one displayed on your Nikon.</p><div class="code" aria-label="Code ${esc(p.code)}">${esc(p.code)}</div>`;
       actions = `<button class="btn" data-act="paircancel">Cancel</button><button class="btn primary" data-act="pairconfirm">Pair Nikon</button>`;
       break;
     case 'pairing':
