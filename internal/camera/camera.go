@@ -39,7 +39,26 @@ type Camera interface {
 	List() ([]Entry, error)
 	// Read writes up to n bytes of a file starting at off to w.
 	Read(handle uint32, off, n uint64, w io.Writer) error
+	// Status reads battery, storage and clock. Fields the body does not
+	// report are left at their zero or unknown values.
+	Status() (Status, error)
 	Close() error
+}
+
+// Status is what a body reports about itself.
+type Status struct {
+	Battery  int // percent, -1 when unknown
+	Storages []Storage
+	Clock    time.Time // camera clock; zero when unknown
+}
+
+// Storage is one card slot.
+type Storage struct {
+	ID       uint32
+	Label    string
+	Empty    bool // no card in this slot
+	Capacity uint64
+	Free     uint64
 }
 
 // ErrUnsupported is returned by Connect when the camera offers no file
@@ -124,4 +143,30 @@ func (c *nikonWiFi) Read(handle uint32, off, n uint64, w io.Writer) error {
 func (c *nikonWiFi) Close() error {
 	c.cl.CloseSession()
 	return c.conn.Close()
+}
+
+func (c *nikonWiFi) Status() (Status, error) {
+	st := Status{Battery: -1}
+	if b, err := c.cl.GetDevicePropValue(ptp.PropBatteryLevel); err == nil && len(b) >= 1 {
+		st.Battery = int(b[0])
+	}
+	if b, err := c.cl.GetDevicePropValue(ptp.PropDateTime); err == nil {
+		if t, err := ptp.ParseTime(ptp.NewReader(b).String()); err == nil {
+			st.Clock = t
+		}
+	}
+	ids, err := c.cl.GetStorageIDs()
+	if err != nil {
+		return st, err
+	}
+	for _, id := range ids {
+		s := Storage{ID: id, Label: fmt.Sprintf("Slot %d", id>>16), Empty: id&0xFFFF == 0}
+		if !s.Empty {
+			if si, err := c.cl.GetStorageInfo(id); err == nil {
+				s.Capacity, s.Free = si.MaxCapacity, si.FreeSpaceInBytes
+			}
+		}
+		st.Storages = append(st.Storages, s)
+	}
+	return st, nil
 }

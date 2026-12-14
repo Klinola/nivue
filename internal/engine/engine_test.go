@@ -42,6 +42,9 @@ var errDropped = errors.New("connection reset")
 func (c *fakeCam) Model() string  { return "Z f" }
 func (c *fakeCam) Serial() string { return "1000001" }
 func (c *fakeCam) Close() error   { c.closed = true; return nil }
+func (c *fakeCam) Status() (camera.Status, error) {
+	return camera.Status{Battery: 80, Storages: []camera.Storage{{ID: 0x10001, Label: "Slot 1", Capacity: 32e9, Free: 20e9}}}, nil
+}
 
 func (c *fakeCam) List() ([]camera.Entry, error) {
 	var out []camera.Entry
@@ -75,6 +78,7 @@ func (c *fakeCam) Read(h uint32, off, n uint64, w io.Writer) error {
 type nopReport struct{ retries int }
 
 func (*nopReport) Connected(string, string)             {}
+func (*nopReport) CameraStatus(camera.Status)           {}
 func (*nopReport) Listed(int)                           {}
 func (*nopReport) Planned([]Item, map[string]int)       {}
 func (*nopReport) FileStarted(Item, int, int)           {}

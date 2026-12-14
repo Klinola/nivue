@@ -24,6 +24,7 @@ import (
 // the sync goroutine.
 type Reporter interface {
 	Connected(model, serial string)
+	CameraStatus(camera.Status)
 	Listed(files int)
 	Planned(jobs []Item, skipped map[string]int)
 	FileStarted(it Item, index, total int)
@@ -130,6 +131,9 @@ func (e *Engine) connect(ctx context.Context) error {
 	}
 	e.cam = cam
 	e.Report.Connected(cam.Model(), cam.Serial())
+	if st, err := cam.Status(); err == nil {
+		e.Report.CameraStatus(st)
+	}
 	return nil
 }
 

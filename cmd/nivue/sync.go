@@ -6,58 +6,23 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	"golang.org/x/term"
 
 	"github.com/Klinola/nivue/internal/camera"
+	"github.com/Klinola/nivue/internal/config"
+	"github.com/Klinola/nivue/internal/connect"
 	"github.com/Klinola/nivue/internal/engine"
 	"github.com/Klinola/nivue/internal/library"
-	"github.com/Klinola/nivue/internal/media"
-	"github.com/Klinola/nivue/internal/ptpip"
 	"github.com/Klinola/nivue/internal/state"
 )
 
-// config is <user config dir>/nivue/config.toml. Flags override it.
-type config struct {
-	Library string   `toml:"library"`
-	Name    string   `toml:"name"`
-	Kinds   []string `toml:"kinds"`
-	Missing string   `toml:"missing"` // "skip" (default) or "restore"
-	Host    string   `toml:"host"`    // fixed camera address; empty means discover
-	Watch   duration `toml:"watch_interval"`
-}
-
-type duration struct{ time.Duration }
-
-func (d *duration) UnmarshalText(b []byte) (err error) {
-	d.Duration, err = time.ParseDuration(string(b))
-	return err
-}
-
-func loadConfig(path string) (config, string, error) {
-	var c config
-	if path == "" {
-		dir, err := configDir()
-		if err != nil {
-			return c, "", err
-		}
-		path = filepath.Join(dir, "config.toml")
-	}
-	_, err := toml.DecodeFile(path, &c)
-	if errors.Is(err, os.ErrNotExist) {
-		err = nil
-	}
-	return c, path, err
-}
-
-// syncFlags are shared by sync and watch.
+// syncFlags are shared by sync and watch. Flags override config.toml.
 type syncFlags struct {
 	common
 	config  string
@@ -79,105 +44,48 @@ func (f *syncFlags) register(fs *flag.FlagSet) {
 }
 
 // setup opens the library and builds an engine from config and flags.
-func (f *syncFlags) setup(rep engine.Reporter) (*engine.Engine, *dialer, config, error) {
-	cfg, path, err := loadConfig(f.config)
+func (f *syncFlags) setup(rep engine.Reporter) (*engine.Engine, config.Config, error) {
+	cfg, path, err := config.Load(f.config)
 	if err != nil {
-		return nil, nil, cfg, fmt.Errorf("%s: %w", path, err)
+		return nil, cfg, err
 	}
 	if f.library != "" {
 		cfg.Library = f.library
 	}
 	if cfg.Library == "" {
-		return nil, nil, cfg, fmt.Errorf("no library: pass -library DIR or set library in %s", path)
+		return nil, cfg, fmt.Errorf("no library: pass -library DIR or set library in %s", path)
 	}
 	if f.host != "" {
 		cfg.Host = f.host
 	}
-	kinds := cfg.Kinds
 	if f.kinds != "" {
-		kinds = strings.Split(f.kinds, ",")
+		cfg.Kinds = strings.Split(f.kinds, ",")
 	}
-	opt := engine.Options{RestoreMissing: f.restore || cfg.Missing == "restore", Limit: f.limit, DryRun: f.dryRun}
-	for _, k := range kinds {
-		if opt.Kinds == nil {
-			opt.Kinds = map[media.Kind]bool{}
-		}
-		opt.Kinds[media.Kind(strings.ToUpper(strings.TrimSpace(k)))] = true
+	if f.restore {
+		cfg.Missing = "restore"
 	}
+	opt := cfg.EngineOptions()
+	opt.Limit, opt.DryRun = f.limit, f.dryRun
 	lib, err := library.Open(cfg.Library, cfg.Name)
 	if err != nil {
-		return nil, nil, cfg, err
+		return nil, cfg, err
 	}
-	id, _, err := loadIdentity()
+	id, _, err := config.LoadIdentity()
 	if err != nil {
 		lib.Close()
-		return nil, nil, cfg, err
+		return nil, cfg, err
 	}
-	d := &dialer{host: cfg.Host, id: id, trace: f.trace}
-	return &engine.Engine{Lib: lib, Dial: d.dial, Opt: opt, Report: rep}, d, cfg, nil
-}
-
-// dialer connects to the camera, remembering the address it discovered so
-// reconnects within a run skip discovery.
-type dialer struct {
-	host  string
-	addr  string
-	id    ptpip.Identity
-	trace string
-	quiet bool // do not print discovery messages (watch mode)
-}
-
-func (d *dialer) dial(ctx context.Context) (camera.Camera, error) {
-	opts := ptpip.Options{}
-	if d.trace != "" {
-		f, err := os.OpenFile(d.trace, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	d := &connect.Dialer{Host: cfg.Host, ID: id}
+	if f.trace != "" {
+		t, err := os.OpenFile(f.trace, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
-			return nil, err
+			lib.Close()
+			return nil, cfg, err
 		}
-		opts.Trace = f // left open for the life of the process
+		d.Trace = t // left open for the life of the process
 	}
-	if d.addr == "" {
-		c := common{host: d.host}
-		var addr string
-		var err error
-		if d.quiet && d.host == "" {
-			addr, err = discoverQuiet(ctx)
-		} else {
-			addr, err = c.addr(ctx)
-		}
-		if err != nil {
-			return nil, err
-		}
-		d.addr = addr
-	}
-	cam, err := camera.Connect(ctx, d.addr, d.id, opts)
-	if err != nil {
-		if d.host == "" {
-			d.addr = "" // the camera may have a new address; discover again
-		}
-		var fail *ptpip.InitFailError
-		if errors.As(err, &fail) {
-			return nil, fmt.Errorf("%w; run \"nivue pair\" with the camera on its pairing screen", err)
-		}
-		return nil, err
-	}
-	return cam, nil
+	return &engine.Engine{Lib: lib, Dial: d.Dial, Opt: opt, Report: rep}, cfg, nil
 }
-
-func discoverQuiet(ctx context.Context) (string, error) {
-	cams, err := browse(ctx, 3*time.Second)
-	if err != nil {
-		return "", err
-	}
-	for _, c := range cams {
-		if a := c.Addr(); a != "" {
-			return a, nil
-		}
-	}
-	return "", errNoCamera
-}
-
-var errNoCamera = errors.New("no camera found")
 
 func cmdSync(ctx context.Context, args []string) error {
 	var f syncFlags
@@ -185,7 +93,7 @@ func cmdSync(ctx context.Context, args []string) error {
 	f.register(fs)
 	fs.Parse(args)
 	rep := newCLIReport(os.Stdout, false)
-	e, _, _, err := f.setup(rep)
+	e, _, err := f.setup(rep)
 	if err != nil {
 		return err
 	}
@@ -208,7 +116,7 @@ func cmdWatch(ctx context.Context, args []string) error {
 	interval := fs.Duration("interval", 0, "time between checks (default 1m, or watch_interval in config)")
 	fs.Parse(args)
 	rep := newCLIReport(os.Stdout, true)
-	e, d, cfg, err := f.setup(rep)
+	e, cfg, err := f.setup(rep)
 	if err != nil {
 		return err
 	}
@@ -219,7 +127,6 @@ func cmdWatch(ctx context.Context, args []string) error {
 	if *interval == 0 {
 		*interval = time.Minute
 	}
-	d.quiet = true // absence of the camera is normal while watching
 
 	fmt.Printf("%s watching for cameras every %v, library %s\n", stamp(), *interval, e.Lib.Root)
 	present := false
@@ -228,7 +135,7 @@ func cmdWatch(ctx context.Context, args []string) error {
 		switch {
 		case ctx.Err() != nil:
 			return nil
-		case err != nil && (errors.Is(err, errNoCamera) || isUnreachable(err)):
+		case err != nil && connect.Unreachable(err):
 			if present {
 				fmt.Printf("%s camera gone\n", stamp())
 			}
@@ -247,12 +154,6 @@ func cmdWatch(ctx context.Context, args []string) error {
 		case <-time.After(*interval):
 		}
 	}
-}
-
-func isUnreachable(err error) bool {
-	var ne net.Error
-	var oe *net.OpError
-	return errors.As(err, &ne) || errors.As(err, &oe)
 }
 
 func stamp() string { return time.Now().Format("2006-01-02 15:04:05") }
@@ -277,6 +178,13 @@ func (r *cliReport) Connected(model, serial string) {
 	if !r.watch {
 		fmt.Fprintf(r.w, "connected to %s (%s)\n", model, serial)
 	}
+}
+
+func (r *cliReport) CameraStatus(st camera.Status) {
+	if r.watch || st.Battery < 0 {
+		return
+	}
+	fmt.Fprintf(r.w, "battery %d%%\n", st.Battery)
 }
 
 func (r *cliReport) Listed(n int) {
@@ -376,7 +284,7 @@ func cmdStatus(ctx context.Context, args []string) error {
 	cfgPath := fs.String("config", "", "config file")
 	libFlag := fs.String("library", "", "library directory")
 	fs.Parse(args)
-	cfg, _, err := loadConfig(*cfgPath)
+	cfg, _, err := config.Load(*cfgPath)
 	if err != nil {
 		return err
 	}
@@ -432,7 +340,7 @@ func cmdVerify(ctx context.Context, args []string) error {
 	cfgPath := fs.String("config", "", "config file")
 	libFlag := fs.String("library", "", "library directory")
 	fs.Parse(args)
-	cfg, _, err := loadConfig(*cfgPath)
+	cfg, _, err := config.Load(*cfgPath)
 	if err != nil {
 		return err
 	}

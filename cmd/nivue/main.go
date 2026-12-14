@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Klinola/nivue/internal/config"
 	"github.com/Klinola/nivue/internal/discovery"
 	"github.com/Klinola/nivue/internal/nikon"
 	"github.com/Klinola/nivue/internal/ptp"
@@ -130,7 +131,7 @@ func (c *common) dial(ctx context.Context) (*ptpip.Conn, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	id, _, err := loadIdentity()
+	id, _, err := config.LoadIdentity()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -203,7 +204,7 @@ func cmdPair(ctx context.Context, args []string) error {
 	c.register(fs)
 	fs.Parse(args)
 
-	id, path, err := loadIdentity()
+	id, path, err := config.LoadIdentity()
 	if err != nil {
 		return err
 	}

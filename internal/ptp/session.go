@@ -97,3 +97,14 @@ func (c Client) GetObject(handle uint32, w io.Writer) error {
 func (c Client) GetPartialObject(handle, offset, size uint32, w io.Writer) error {
 	return c.T.Do(OpGetPartialObject, []uint32{handle, offset, size}, w)
 }
+
+// GetDevicePropValue returns the raw value of a device property.
+func (c Client) GetDevicePropValue(prop uint16) ([]byte, error) {
+	return c.bytes(OpGetDevicePropValue, uint32(prop))
+}
+
+// Standard device properties nivue reads.
+const (
+	PropBatteryLevel uint16 = 0x5001
+	PropDateTime     uint16 = 0x5011
+)
