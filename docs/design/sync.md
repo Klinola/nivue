@@ -1,6 +1,6 @@
 # Sync engine design
 
-Status: proposal.
+Status: implemented in `internal/engine`; this note explains the reasoning.
 
 ## Goal
 
