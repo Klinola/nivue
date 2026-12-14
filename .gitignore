@@ -10,6 +10,9 @@
 nivue-probe.md
 *.trace
 
+# Local-only notes and settings
+*.local.*
+
 # Editors and OS
 .idea/
 .vscode/

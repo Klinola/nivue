@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"hash"
@@ -17,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Klinola/nivue/internal/nikon"
 	"github.com/Klinola/nivue/internal/ptp"
 )
 
@@ -25,8 +27,9 @@ import (
 // recorded whether it passes or fails, so the report doubles as a
 // compatibility record for the body and connection mode under test.
 type probe struct {
-	out   io.Writer
-	steps []step
+	out        io.Writer
+	steps      []step
+	downloaded bool // a full file was fetched by some method
 }
 
 type step struct {
@@ -67,10 +70,8 @@ func cmdProbe(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("\nreport written to %s\n", *report)
 	}
-	for _, s := range p.steps {
-		if !s.ok {
-			return fmt.Errorf("probe failed at %s", s.name)
-		}
+	if !p.downloaded {
+		return errors.New("probe could not download a file")
 	}
 	return nil
 }
@@ -120,6 +121,10 @@ func (p *probe) run(ctx context.Context, c *common, outDir, pick string) *ptp.De
 		return dev
 	}
 	for _, id := range ids {
+		if id&0xFFFF == 0 {
+			p.record("GetStorageInfo", nil, "storage %08X: slot empty", id)
+			continue
+		}
 		si, err := cl.GetStorageInfo(id)
 		if err != nil {
 			p.record("GetStorageInfo", err, "storage %08X:", id)
@@ -132,15 +137,19 @@ func (p *probe) run(ctx context.Context, c *common, outDir, pick string) *ptp.De
 
 	t0 := time.Now()
 	objs, err := listObjects(cl, os.Stderr)
-	if !p.record("GetObjectHandles+Info", err, "%d files in %v", len(objs), time.Since(t0).Round(time.Millisecond)) {
-		return dev
-	}
+	p.record("GetObjectHandles+Info", err, "%d files in %v;", len(objs), time.Since(t0).Round(time.Millisecond))
 	if len(objs) > 0 {
 		counts := map[string]int{}
 		for _, o := range objs {
 			counts[ext(o.Info.Filename)+"/"+o.Info.Format.String()]++
 		}
 		p.record("File types", nil, "%s", formatCounts(counts))
+	}
+
+	if len(objs) == 0 && isDenied(err) {
+		p.nikonDownload(conn, ids, outDir, pick)
+		p.finish(&events)
+		return dev
 	}
 
 	target := chooseTarget(objs, pick)
@@ -156,6 +165,7 @@ func (p *probe) run(ctx context.Context, c *common, outDir, pick string) *ptp.De
 	}
 	p.record("GetObject", nil, "%s: %d bytes in %v (%.1f MB/s), sha256 %s", what,
 		res.Size, res.Duration.Round(time.Millisecond), res.MBps(), res.SHA256)
+	p.downloaded = true
 
 	// Resume support depends on GetPartialObject; check it returns the same
 	// bytes as the start of the full download.
@@ -179,9 +189,71 @@ func (p *probe) run(ctx context.Context, c *common, outDir, pick string) *ptp.De
 		p.record("GetPartialObject", nil, "offset 0, %d bytes match GetObject", part.Len())
 	}
 
+	p.finish(&events)
+	return dev
+}
+
+func (p *probe) finish(events *atomic.Int32) {
 	time.Sleep(500 * time.Millisecond) // let late events arrive
 	p.record("Event channel", nil, "%d event(s) during probe", events.Load())
-	return dev
+}
+
+// nikonDownload is the path for bodies that deny the standard object
+// operations: list files with GetObjectsMetaData, find the newest NEF by
+// reading each candidate's first bytes, and fetch it with ranged reads.
+func (p *probe) nikonDownload(t ptp.Transport, storages []uint32, outDir, pick string) {
+	var files []nikon.ObjectMeta
+	for _, sid := range storages {
+		if sid&0xFFFF == 0 {
+			continue
+		}
+		m, err := nikon.ObjectsMetaData(t, sid)
+		if !p.record("Nikon.GetObjectsMetaData", err, "storage %08X: %d files", sid, len(m)) {
+			return
+		}
+		files = append(files, m...)
+	}
+	sort.SliceStable(files, func(i, j int) bool { return files[i].Captured.After(files[j].Captured) })
+
+	var target *nikon.ObjectMeta
+	if pick != "" {
+		h, _ := strconv.ParseUint(strings.TrimPrefix(pick, "0x"), 16, 32)
+		for i := range files {
+			if files[i].Handle == uint32(h) {
+				target = &files[i]
+			}
+		}
+	} else {
+		for i := range files[:min(len(files), 50)] {
+			var head bytes.Buffer
+			if err := nikon.ReadRange(t, files[i].Handle, 0, 16, &head); err != nil {
+				p.record("Nikon.GetPartialObjectEx", err, "handle %08X:", files[i].Handle)
+				return
+			}
+			if sniffExt(head.Bytes()) == ".NEF" {
+				target = &files[i]
+				break
+			}
+		}
+	}
+	if target == nil {
+		p.record("Nikon.GetPartialObjectEx", fmt.Errorf("no NEF among the newest files, or -handle not found"), "")
+		return
+	}
+	res, err := downloadNikon(t, target.Handle, outDir, 0)
+	what := fmt.Sprintf("handle %08X captured %s", target.Handle, target.Captured.Format("2006-01-02 15:04:05"))
+	if err != nil {
+		p.record("Nikon.GetPartialObjectEx", err, "%s:", what)
+		return
+	}
+	p.record("Nikon.GetPartialObjectEx", nil, "%s -> %s: %d bytes in %v (%.1f MB/s), sha256 %s", what,
+		res.Path, res.Size, res.Duration.Round(time.Millisecond), res.MBps(), res.SHA256)
+	p.downloaded = true
+}
+
+func isDenied(err error) bool {
+	var pe *ptp.Error
+	return errors.As(err, &pe) && pe.Code == ptp.RespAccessDenied
 }
 
 // chooseTarget picks the handle given by the user, or the newest NEF.

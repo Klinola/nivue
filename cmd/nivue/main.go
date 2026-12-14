@@ -36,6 +36,7 @@ Usage:
   nivue probe               run the standard-operation checklist and download one file
   nivue ls                  list files on the camera
   nivue get HANDLE...       download files by object handle
+  nivue raw OP[:PARAMS]...   run allowlisted read-only operations in one session
   nivue version             print the version
 
 Common flags (after the command):
@@ -59,6 +60,7 @@ func main() {
 		"probe":    cmdProbe,
 		"ls":       cmdLs,
 		"get":      cmdGet,
+		"raw":      cmdRaw,
 		"version": func(context.Context, []string) error {
 			fmt.Println("nivue", version)
 			return nil
@@ -231,25 +233,40 @@ type object struct {
 	Info   *ptp.ObjectInfo
 }
 
-// listObjects returns every non-folder object on every storage.
+// listObjects returns every non-folder object on every storage that has
+// media. Objects whose info cannot be read are skipped; the first such error
+// is returned together with the count.
 func listObjects(cl ptp.Client, progress io.Writer) ([]object, error) {
 	ids, err := cl.GetStorageIDs()
 	if err != nil {
 		return nil, err
 	}
-	var out []object
+	var (
+		out      []object
+		failed   int
+		total    int
+		firstErr error
+	)
 	for _, sid := range ids {
+		if sid&0xFFFF == 0 { // PTP: no media in this slot
+			continue
+		}
 		handles, err := cl.GetObjectHandles(sid)
 		if err != nil {
 			return out, fmt.Errorf("storage 0x%08X: %w", sid, err)
 		}
+		total += len(handles)
 		for i, h := range handles {
-			info, err := cl.GetObjectInfo(h)
-			if err != nil {
-				return out, fmt.Errorf("object 0x%08X: %w", h, err)
-			}
 			if progress != nil && (i%50 == 0 || i == len(handles)-1) {
 				fmt.Fprintf(progress, "\rstorage 0x%08X: %d/%d", sid, i+1, len(handles))
+			}
+			info, err := cl.GetObjectInfo(h)
+			if err != nil {
+				failed++
+				if firstErr == nil {
+					firstErr = fmt.Errorf("object 0x%08X: %w", h, err)
+				}
+				continue
 			}
 			if info.Format != ptp.FormatAssociation {
 				out = append(out, object{h, info})
@@ -258,6 +275,9 @@ func listObjects(cl ptp.Client, progress io.Writer) ([]object, error) {
 		if progress != nil && len(handles) > 0 {
 			fmt.Fprintln(progress)
 		}
+	}
+	if failed > 0 {
+		return out, fmt.Errorf("%d of %d objects unreadable, first %w", failed, total, firstErr)
 	}
 	return out, nil
 }
@@ -277,6 +297,9 @@ func cmdLs(ctx context.Context, args []string) error {
 		return err
 	}
 	objs, err := listObjects(cl, os.Stderr)
+	if len(objs) == 0 && isDenied(err) {
+		return lsNikon(conn, cl)
+	}
 	for _, o := range objs {
 		fmt.Printf("%08X  storage=%08X  %-14s %12d  %s  %v\n", o.Handle, o.Info.StorageID,
 			o.Info.Filename, o.Info.CompressedSize, o.Info.CaptureDate, o.Info.Format)
@@ -289,6 +312,7 @@ func cmdGet(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("get", flag.ExitOnError)
 	c.register(fs)
 	out := fs.String("o", ".", "output directory")
+	chunk := fs.Int("chunk", nikon.ChunkSize>>10, "KiB per ranged read when the standard download is denied")
 	fs.Parse(args)
 	if fs.NArg() == 0 {
 		return errors.New("get: object handle required (see nivue ls)")
@@ -307,11 +331,17 @@ func cmdGet(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("bad handle %q", a)
 		}
+		var res downloadResult
 		info, err := cl.GetObjectInfo(uint32(h))
-		if err != nil {
-			return err
+		var pe *ptp.Error
+		switch {
+		case err == nil:
+			res, err = download(cl, uint32(h), info, *out)
+		case errors.As(err, &pe) && pe.Code == ptp.RespAccessDenied:
+			// The Z f denies the standard object operations over Wi-Fi but
+			// serves the same data through Nikon's ranged read.
+			res, err = downloadNikon(conn, uint32(h), *out, uint64(*chunk)<<10)
 		}
-		res, err := download(cl, uint32(h), info, *out)
 		if err != nil {
 			return err
 		}
@@ -367,4 +397,93 @@ func download(cl ptp.Client, h uint32, info *ptp.ObjectInfo, dir string) (downlo
 		return res, fmt.Errorf("size mismatch: camera reported %d bytes, received %d", info.CompressedSize, hw.n)
 	}
 	return res, os.Rename(part, path)
+}
+
+// downloadNikon fetches an object with Nikon's GetObjectSize and
+// GetPartialObjectEx, for when the standard operations are denied. Without
+// ObjectInfo there is no filename, so the file is named after the handle and
+// given an extension from its leading bytes.
+func downloadNikon(t ptp.Transport, h uint32, dir string, chunk uint64) (downloadResult, error) {
+	size, err := nikon.ObjectSize(t, h)
+	if err != nil {
+		return downloadResult{}, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return downloadResult{}, err
+	}
+	part := filepath.Join(dir, fmt.Sprintf("%08X.part", h))
+	f, err := os.Create(part)
+	if err != nil {
+		return downloadResult{}, err
+	}
+	hw := newHashWriter(f)
+	start := time.Now()
+	n, err := nikon.ReadObject(t, h, 0, size, chunk, hw)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n != size {
+		err = fmt.Errorf("size mismatch: camera reported %d bytes, received %d", size, n)
+	}
+	if err != nil {
+		os.Remove(part)
+		return downloadResult{}, err
+	}
+	head := make([]byte, 16)
+	if f, err := os.Open(part); err == nil {
+		io.ReadFull(f, head)
+		f.Close()
+	}
+	path := filepath.Join(dir, fmt.Sprintf("%08X%s", h, sniffExt(head)))
+	if _, err := os.Stat(path); err == nil {
+		os.Remove(part)
+		return downloadResult{}, fmt.Errorf("%s already exists", path)
+	}
+	res := downloadResult{Path: path, Size: hw.n, SHA256: hw.sum(), Duration: time.Since(start)}
+	return res, os.Rename(part, path)
+}
+
+// sniffExt guesses a file extension from the first bytes of a camera file.
+func sniffExt(b []byte) string {
+	switch {
+	case len(b) >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF:
+		return ".JPG"
+	case len(b) >= 4 && string(b[:4]) == "II*\x00":
+		return ".NEF" // Nikon raw files are little-endian TIFF
+	case len(b) >= 12 && string(b[4:8]) == "ftyp":
+		switch string(b[8:12]) {
+		case "heic", "heix", "mif1":
+			return ".HIF"
+		case "qt  ":
+			return ".MOV"
+		}
+		return ".MP4"
+	}
+	return ".bin"
+}
+
+// lsNikon lists files with Nikon's metadata and size operations, for bodies
+// that deny GetObjectInfo.
+func lsNikon(t ptp.Transport, cl ptp.Client) error {
+	ids, err := cl.GetStorageIDs()
+	if err != nil {
+		return err
+	}
+	for _, sid := range ids {
+		if sid&0xFFFF == 0 {
+			continue
+		}
+		files, err := nikon.ObjectsMetaData(t, sid)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			size, err := nikon.ObjectSize(t, f.Handle)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%08X  storage=%08X  %12d  %s\n", f.Handle, sid, size, f.Captured.Format("2006-01-02 15:04:05"))
+		}
+	}
+	return nil
 }
