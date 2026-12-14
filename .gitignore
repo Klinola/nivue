@@ -1,0 +1,18 @@
+# Build output
+/dist/
+/nivue
+*.exe
+
+# Test and probe output
+*.test
+*.out
+/nivue-probe/
+nivue-probe.md
+*.trace
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
